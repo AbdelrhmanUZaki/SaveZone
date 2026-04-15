@@ -40,11 +40,26 @@ The name says it all — **SaveZone saves you everything**:
 - **100% free** — no subscription, no ads, no server costs
 - **Your data stays private** — all processing happens locally on YOUR machine
 
-**Why Local Python Server?** YouTube's streaming technology requires a tool called `yt-dlp` to extract audio URLs. This tool must run on your computer (not in a Chrome extension) because: (1) Chrome extensions can't run Python, (2) using a rented server would mean monthly costs → subscription fees. By running `yt-dlp` locally, we keep everything free forever.
+**Why Local Engine? (and not just a Chrome Store app?)**  
+The decision to utilize a **Local Engine** architecture rather than a standalone Chrome Store extension is driven by three critical factors: **Capability, Sustainability, and Resilience.** 
+
+1. **Capability:** Standard browser extensions are technically 'sandboxed,' meaning they lack the native permissions to execute high-performance binary tools like `yt-dlp` and `FFmpeg` required for high-quality media extraction and merging. 
+2. **Sustainability:** By decentralizing the processing to the user's local machine, we eliminate the massive server and bandwidth costs that would otherwise force a 'Free' project into a paid subscription model. 
+3. **Resilience:** This approach provides ultimate resilience against IP-blocking; while a centralized cloud server would be quickly blacklisted by streaming platforms, a local engine operates using the user’s own connection, ensuring a private, direct, and 'unstoppable' pipeline that remains 100% free and privacy-focused forever.
 
 ---
 
 ## ✨ Features
+
+### 🔗 Native YouTube Integration — Built Into the Action Bar
+
+| Feature | What It Does | Why It Matters |
+|---------|-------------|----------------|
+| **In-Page Power Toggle** | Adds an **'SZ ON/OFF'** button directly under the video | Instant switching without opening the extension popup |
+| **Instant Download** | Adds an **'SZ Download'** button to the YouTube action bar | Trigger the download panel with one click |
+| **Visual Sync** | Reflects your settings in real-time on the page | Seamless, native-feeling experience |
+
+---
 
 ### 🎵 Audio Player — Music Without Video
 
