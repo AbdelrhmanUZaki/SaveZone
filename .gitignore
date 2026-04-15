@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+
+# ui-ux-pro-max-skill (separate repo, included for reference)
+ui-ux-pro-max-skill/.git/
+
+# Logs
+*.log
+engine.log
