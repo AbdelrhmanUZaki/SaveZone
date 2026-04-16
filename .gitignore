@@ -13,8 +13,8 @@ __pycache__/
 # OS
 .DS_Store
 
-# ui-ux-pro-max-skill (separate repo, included for reference)
-ui-ux-pro-max-skill/.git/
+# ui-ux-pro-max-skill (separate repo, not included)
+ui-ux-pro-max-skill/
 
 # Logs
 *.log
