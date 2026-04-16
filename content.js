@@ -247,6 +247,12 @@
     // Only inject buttons on video pages
     if (!isVideoPage()) return;
     
+    // Remove any existing buttons first (handles navigation to new video)
+    const existingWrapper = document.querySelector('.ytap-native-wrapper');
+    if (existingWrapper) {
+      existingWrapper.remove();
+    }
+    
     // Prevent infinite re-injection - check if already injected
     if (nativeButtonsInjected && document.querySelector('.ytap-native-wrapper')) {
       return;
