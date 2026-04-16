@@ -132,6 +132,9 @@ The decision to utilize a **Local Engine** architecture rather than a standalone
 | **Background Service** | Runs invisibly at login | Always ready when you need it |
 | **Real-time Status** | Shows engine online/offline in popup | Know when it's working |
 | **Setup Guide** | Walks you through installation if needed | Never get stuck |
+| **Health Monitoring** | Auto-restarts if engine becomes unresponsive | 100% reliability |
+| **Exponential Backoff** | Restart delays: 5s → 10s → 20s → 60s max | Prevents restart loops |
+| **Log Rotation** | Keeps 5 log files, 10MB each | Disk space management |
 
 ---
 
@@ -240,6 +243,15 @@ The engine is a local Python server that handles audio extraction. Use the provi
    - **End Screen** — Remove video suggestions
    - **Shorts** — Hide YouTube Shorts feed
 
+### Overlay Styles
+Customize the audio player overlay appearance:
+1. Extension popup → Settings
+2. Select overlay style:
+   - **Thumbnail** — Shows video thumbnail with controls
+   - **Minimal** — Clean, minimal design
+   - **Waveform** — Audio waveform visualization
+   - **Gradient** — Gradient background effect
+
 ---
 
 ## 🔧 Troubleshooting
@@ -266,6 +278,16 @@ The engine is a local Python server that handles audio extraction. Use the provi
 ### Engine auto-closes
 - Temporary mode requires terminal to stay open
 - Use `--install` for permanent background service
+
+### Engine keeps restarting
+- Check `engine.log` for errors
+- Max 5 restarts per hour, then stops
+- Restart with: `./start_audio_engine.sh`
+
+### Engine shows "Checking engine..."
+- Server may be unresponsive
+- Health monitor should auto-restart
+- Check logs: `tail -f engine.log`
 
 ---
 
@@ -302,6 +324,7 @@ The engine is a local Python server that handles audio extraction. Use the provi
 - **Chrome Extension (JS):** Can't run Python directly, handles UI and page injection
 - **Python Server:** yt-dlp requires Python, runs locally to avoid server costs
 - **Background Service:** Keeps Python running invisibly at login
+- **Health Monitor (run_engine.sh):** Wraps uvicorn with auto-restart, log rotation, and process monitoring
 
 ---
 
@@ -315,6 +338,8 @@ The engine is a local Python server that handles audio extraction. Use the provi
 | **Backend API** | FastAPI (Python) | yt-dlp integration |
 | **Download Engine** | yt-dlp + FFmpeg | Stream extraction & merging |
 | **Package Manager** | uv | Fast Python dependency management |
+| **Health Monitor** | Bash/PowerShell | Auto-restart, log rotation, process monitoring |
+| **Testing** | pytest | 153 unit tests for engine wrapper |
 
 ---
 
