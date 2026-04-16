@@ -11,6 +11,11 @@
   let lastKnownAudioTime = 0;
   // Set before calling processCurrentVideo() when we want audio to start at a specific time
   let pendingResumeTime = 0;
+  // Miniplayer drag position variables
+  let xOffset = 0;
+  let yOffset = 0;
+  let initialX = 0;
+  let initialY = 0;
 
   function handleStateChange(enabled) {
     console.log('[CONTENT] Applying state change:', enabled);
@@ -230,27 +235,130 @@
 
   // ── Native UI Injection: YouTube Action Bar ────────────
 
-  function injectNativeButtons() {
-    // Target the YouTube buttons container (modern metadata renderer)
-    const target = document.querySelector('#top-level-buttons-computed, #top-level-buttons-inner');
-    if (!target || target.querySelector('.ytap-native-wrapper')) return;
+  function isVideoPage() {
+    return window.location.pathname === '/watch' || 
+           window.location.pathname.startsWith('/shorts/') ||
+           window.location.pathname.startsWith('/embed/');
+  }
 
-    console.log('[CONTENT] Injecting native buttons into action bar');
+  function injectNativeButtons(retryCount = 0) {
+    console.log('[SaveZone] injectNativeButtons called, retryCount:', retryCount);
+    
+    // Only inject buttons on video pages, not home page or other pages
+    if (!isVideoPage()) {
+      console.log('[SaveZone] Not a video page, skipping button injection');
+      return;
+    }
+    
+    // Check if already injected
+    if (document.getElementById('ytap-native-toggle')) {
+      console.log('[SaveZone] Button already injected, returning early');
+      return;
+    }
+    
+    // Wait for page to be fully loaded before injecting
+    if (document.readyState !== 'complete') {
+      console.log('[SaveZone] Page not fully loaded, waiting...');
+      window.addEventListener('load', () => {
+        console.log('[SaveZone] Page loaded, starting injection');
+        injectNativeButtons(0);
+      });
+      return;
+    }
+    
+    // Also wait for video element to be available and have dimensions
+    const videoElement = document.querySelector('video.html5-main-video') || 
+                         document.querySelector('video');
+    if (!videoElement) {
+      console.log('[SaveZone] Video element not found, waiting...');
+      const observer = new MutationObserver(() => {
+        const vid = document.querySelector('video.html5-main-video') || document.querySelector('video');
+        if (vid) {
+          observer.disconnect();
+          console.log('[SaveZone] Video element now available');
+          setTimeout(() => injectNativeButtons(0), 500); // Wait a bit for dimensions
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      return;
+    }
+    
+    // Check if video has dimensions (might be 0x0 if not fully rendered)
+    const rect = videoElement.getBoundingClientRect();
+    if (rect.height === 0 || rect.width === 0) {
+      console.log('[SaveZone] Video element has no dimensions, waiting for render...');
+      setTimeout(() => injectNativeButtons(retryCount), 100);
+      return;
+    }
+
+    // Target the YouTube buttons container (multiple possible selectors)
+    const targetSelectors = [
+      '#top-level-buttons-computed',
+      '#top-level-buttons-inner',
+      '#owner #subscribe-button',
+      'ytd-subscribe-button-renderer',
+      '#channel-header-container'
+    ];
+
+    let target = null;
+    let foundSelector = null;
+    for (const selector of targetSelectors) {
+      const el = document.querySelector(selector);
+      if (el) {
+        foundSelector = selector;
+        if (!el.querySelector('.ytap-native-wrapper')) {
+          target = el;
+          break;
+        }
+      }
+    }
+
+    console.log('[SaveZone] Target search result:', foundSelector ? `Found: ${foundSelector}` : 'No target found', 'target:', target ? 'ELEMENT' : 'NULL');
+
+    // If target not found, retry with exponential backoff (max 10 retries over ~46 seconds)
+    if (!target) {
+      console.log('[SaveZone] No target found, scheduling retry', retryCount + 1, 'of 10');
+      if (retryCount < 10) {
+        // Only retry if still on a video page
+        if (!isVideoPage()) {
+          console.log('[SaveZone] No longer on video page, stopping retries');
+          return;
+        }
+        const delay = Math.min(1200 * Math.pow(1.3, retryCount), 8000);
+        setTimeout(() => injectNativeButtons(retryCount + 1), delay);
+      } else {
+        console.log('[SaveZone] MAX RETRIES EXHAUSTED - giving up');
+      }
+      return;
+    }
+
+    console.log('[SaveZone] About to inject buttons into:', foundSelector);
     
     const wrapper = document.createElement('div');
     wrapper.className = 'ytap-native-wrapper';
-    wrapper.style.display = 'flex';
-    wrapper.style.alignItems = 'center';
-    wrapper.style.marginLeft = '8px';
+    wrapper.style.cssText = `
+      display: inline-flex !important;
+      align-items: center !important;
+      margin-left: 8px !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
+      position: relative !important;
+      z-index: 9999 !important;
+    `;
 
     // 1. Toggle Button
     const toggleBtn = document.createElement('button');
-    toggleBtn.className = 'yt-spec-button-shape-next yt-spec-button-shape-next--outline yt-spec-button-shape-next--mono yt-spec-button-shape-next--size-m yt-spec-button-shape-next--icon-leading';
+    toggleBtn.className = 'ytap-native-toggle-btn yt-spec-button-shape-next yt-spec-button-shape-next--outline yt-spec-button-shape-next--mono yt-spec-button-shape-next--size-m yt-spec-button-shape-next--icon-leading';
     toggleBtn.id = 'ytap-native-toggle';
-    toggleBtn.style.marginRight = '8px';
-    toggleBtn.style.flexShrink = '0';
-    toggleBtn.style.padding = '0 16px';
-    toggleBtn.style.minWidth = 'max-content';
+    toggleBtn.style.cssText = `
+      margin-right: 8px !important;
+      flex-shrink: 0 !important;
+      padding: 0 16px !important;
+      min-width: max-content !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+    `;
     toggleBtn.title = 'Toggle Audio Mode';
     
     const updateToggleLabel = (enabled) => {
@@ -286,12 +394,16 @@
 
     // 2. Download Button
     const downloadBtn = document.createElement('button');
-    downloadBtn.className = 'yt-spec-button-shape-next yt-spec-button-shape-next--outline yt-spec-button-shape-next--mono yt-spec-button-shape-next--size-m yt-spec-button-shape-next--icon-leading';
+    downloadBtn.className = 'ytap-native-download-btn yt-spec-button-shape-next yt-spec-button-shape-next--outline yt-spec-button-shape-next--mono yt-spec-button-shape-next--size-m yt-spec-button-shape-next--icon-leading';
     downloadBtn.id = 'ytap-native-download';
-    downloadBtn.style.flexShrink = '0';
-    downloadBtn.style.width = 'auto';
-    downloadBtn.style.minWidth = 'max-content';
-    downloadBtn.style.padding = '0 16px';
+    downloadBtn.style.cssText = `
+      flex-shrink: 0 !important;
+      width: auto !important;
+      min-width: max-content !important;
+      padding: 0 16px !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+    `;
     downloadBtn.title = 'Download via SaveZone';
     downloadBtn.innerHTML = `
       <div class="yt-spec-button-shape-next__icon">
@@ -316,7 +428,160 @@
 
     wrapper.appendChild(toggleBtn);
     wrapper.appendChild(downloadBtn);
-    target.appendChild(wrapper);
+    
+    // Position buttons below the video player
+    console.log('[SaveZone] Using video-relative positioning approach');
+    
+    // Find the video element - use multiple selectors with fallbacks
+    // Check in order of reliability for getting video position
+    // Note: videoElement already declared at top of function
+    const moviePlayer = document.querySelector('#movie_player');
+    const videoContainer = document.querySelector('.html5-video-container');
+    const playerElement = document.querySelector('#player');
+    
+    console.log('[SaveZone] Video element:', videoElement ? 'FOUND' : 'NOT FOUND');
+    console.log('[SaveZone] Movie player:', moviePlayer ? 'FOUND' : 'NOT FOUND');
+    console.log('[SaveZone] Video container:', videoContainer ? 'FOUND' : 'NOT FOUND');
+    console.log('[SaveZone] Player element:', playerElement ? 'FOUND' : 'NOT FOUND');
+    
+    // Calculate position relative to video
+    let buttonTop, buttonLeft;
+    
+    // Priority: video element > movie player > video container > player
+    // Video element gives actual video bounds, others are container approximations
+    let targetElement = videoElement;
+    
+    if (!targetElement && moviePlayer) {
+      // Use movie player but get its inner video element if possible
+      const innerVideo = moviePlayer.querySelector('video');
+      if (innerVideo) {
+        targetElement = innerVideo;
+        console.log('[SaveZone] Using inner video from movie player');
+      } else {
+        targetElement = moviePlayer;
+      }
+    }
+    
+    if (!targetElement && videoContainer) {
+      const innerVideo = videoContainer.querySelector('video');
+      if (innerVideo) {
+        targetElement = innerVideo;
+        console.log('[SaveZone] Using inner video from container');
+      } else {
+        targetElement = videoContainer;
+      }
+    }
+    
+    if (!targetElement && playerElement) {
+      targetElement = playerElement;
+    }
+    
+    if (targetElement) {
+      const rect = targetElement.getBoundingClientRect();
+      const scrollY = window.scrollY || window.pageYOffset;
+      console.log('[SaveZone] Target element rect - top:', rect.top, 'bottom:', rect.bottom, 'left:', rect.left, 'width:', rect.width);
+      console.log('[SaveZone] ScrollY:', scrollY);
+      
+      // Position relative to the page (so it scrolls with the page)
+      // Use rect.bottom which is the actual bottom edge of the video
+      buttonTop = rect.bottom + scrollY + 8; // 8px below video, in page coordinates
+      buttonLeft = rect.left + (rect.width / 2); // center horizontally
+      
+      console.log('[SaveZone] Calculated buttonTop from rect.bottom:', rect.bottom, '+ scrollY:', scrollY, '= buttonTop:', buttonTop);
+    } else {
+      console.log('[SaveZone] No video elements found, using viewport fallback');
+      buttonTop = window.innerHeight * 0.4 + (window.scrollY || 0);
+      buttonLeft = window.innerWidth / 2;
+    }
+    
+    console.log('[SaveZone] Button position - top:', buttonTop, 'left:', buttonLeft);
+    
+    // Use absolute positioning so it scrolls with the page
+    // Append to body with calculated absolute position
+    document.body.appendChild(wrapper);
+    
+    // Apply absolute positioning so buttons scroll with the page
+    wrapper.style.cssText = `
+      position: absolute !important;
+      top: ${buttonTop}px !important;
+      left: ${buttonLeft}px !important;
+      z-index: 99999999 !important;
+      display: inline-flex !important;
+      align-items: center !important;
+      background: #1a1a1a !important;
+      border-radius: 24px !important;
+      padding: 6px !important;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5) !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+      transform: translateX(-50%) !important;
+    `;
+    
+    // Style toggle button
+    toggleBtn.style.cssText = `
+      margin-right: 6px !important;
+      padding: 10px 16px !important;
+      background: #2563eb !important;
+      color: white !important;
+      border: none !important;
+      border-radius: 20px !important;
+      cursor: pointer !important;
+      font-weight: 600 !important;
+      font-size: 14px !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+    `;
+    toggleBtn.textContent = 'SZ ON/OFF';
+    
+    // Style download button
+    downloadBtn.style.cssText = `
+      padding: 10px 16px !important;
+      background: #2563eb !important;
+      color: white !important;
+      border: none !important;
+      border-radius: 20px !important;
+      cursor: pointer !important;
+      font-weight: 600 !important;
+      font-size: 14px !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+    `;
+    downloadBtn.textContent = 'Download';
+    
+    console.log('[SaveZone] Buttons injected with video-relative positioning');
+    console.log('[SaveZone] Buttons appended to body');
+    
+    // Debug: Log computed styles and position
+    requestAnimationFrame(() => {
+      const style = window.getComputedStyle(wrapper);
+      console.log('[SaveZone] Wrapper computed display:', style.display);
+      console.log('[SaveZone] Wrapper computed visibility:', style.visibility);
+      console.log('[SaveZone] Wrapper computed opacity:', style.opacity);
+      console.log('[SaveZone] Wrapper computed position:', style.position);
+      console.log('[SaveZone] Wrapper computed top:', style.top);
+      console.log('[SaveZone] Wrapper computed left:', style.left);
+      console.log('[SaveZone] Wrapper clientHeight:', wrapper.clientHeight);
+      console.log('[SaveZone] Wrapper offsetWidth:', wrapper.offsetWidth);
+      
+      const btn = wrapper.querySelector('button');
+      if (btn) {
+        const btnStyle = window.getComputedStyle(btn);
+        console.log('[SaveZone] Button computed display:', btnStyle.display);
+        console.log('[SaveZone] Button computed visibility:', btnStyle.visibility);
+      }
+      
+      // Check actual position in viewport
+      const rect = wrapper.getBoundingClientRect();
+      console.log('[SaveZone] Wrapper actual rect - top:', rect.top, 'left:', rect.left, 'right:', rect.right, 'bottom:', rect.bottom);
+      console.log('[SaveZone] Viewport width:', window.innerWidth, 'height:', window.innerHeight);
+      
+      // Debug video element position
+      const videoEl = document.querySelector('.html5-main-video');
+      if (videoEl) {
+        const vpRect = videoEl.getBoundingClientRect();
+        console.log('[SaveZone] Video element actual rect - top:', vpRect.top, 'bottom:', vpRect.bottom, 'width:', vpRect.width);
+      }
+    });
 
     // Keep active label in sync
     window._updateNativeToggle = updateToggleLabel;
@@ -328,16 +593,19 @@
     if (injectionTimeout) clearTimeout(injectionTimeout);
     injectionTimeout = setTimeout(() => {
       if (!chrome.runtime?.id) return;
-      if (!document.getElementById('ytap-native-toggle')) {
-        injectNativeButtons();
-      }
-    }, 300);
+      injectNativeButtons();
+    }, 1500);
   });
 
   nativeObserver.observe(document.body, { childList: true, subtree: true });
-  
-  // Initial run
-  setTimeout(injectNativeButtons, 2000);
+
+  // Listen for YouTube's navigation completion events (more reliable than timeouts)
+  ['yt-navigate-finish', 'yt-page-data-updated', 'yt-visible-tick'].forEach(event => {
+    window.addEventListener(event, () => {
+      console.log('[SaveZone] YouTube event:', event);
+      injectNativeButtons(0);
+    });
+  });
 
   function setIsLoading(state) {
     if (isLoading === state) return;
@@ -586,7 +854,12 @@
   };
 
   // ── Load Settings ────────────────────────────────────────────────────────
-  if (!chrome.runtime?.id) return;
+  console.log('[SaveZone] Script loaded, checking chrome.runtime...');
+  if (!chrome.runtime?.id) {
+    console.log('[SaveZone] ERROR: chrome.runtime.id not available - extension may not be enabled');
+    return;
+  }
+  console.log('[SaveZone] Extension ID:', chrome.runtime.id);
   chrome.storage.local.get(['extensionEnabled', 'preferredSpeed', 'miniplayerOpacity', 'overlayStyle'], (result) => {
     if (!chrome.runtime?.id) return;
     const globalEnabled = result.extensionEnabled === true;
@@ -613,10 +886,11 @@
     }
     isEnabledResolved = true;
     if (isEnabled) {
-      applyAggressiveBlock();
       restoreFocusMode();
       restoreAutoplay();
     }
+    processCurrentVideo();
+    injectNativeButtons();
   });
 
   function showAudioOverlay(videoId) {
@@ -630,8 +904,8 @@
     
     // We need to wait for the YouTube player to actually exist before we can attach to it
     const tryShow = (retryCount = 0) => {
-      // Stop retrying if the plugin was disabled or we navigated to a different video
-      if (!isEnabled || videoId !== currentVideoId) return;
+      // Stop retrying if state not resolved, disabled, or we navigated to a different video
+      if (!isEnabledResolved || !isEnabled || videoId !== currentVideoId) return;
 
       const playerEl = document.querySelector('#movie_player, .html5-video-container, ytd-player');
       if (!playerEl) {
@@ -740,12 +1014,15 @@
     const vid = getVideoId();
     if (vid) showAudioOverlay(vid);
 
+    // Immediate pause of any existing video
+    const nativePlayer = document.querySelector('video');
+    if (nativePlayer) nativePlayer.pause();
+
     // Apply RTL fix if enabled
     if (chrome.runtime?.id) {
       chrome.storage.local.get(['rtlTitleEnabled'], (result) => {
         if (!chrome.runtime?.id) return;
-        if (result.rtlTitleEnabled !== false) {
-        if (!document.getElementById('yt-rtl-style')) {
+        if (result.rtlTitleEnabled !== false && !document.getElementById('yt-rtl-style')) {
           const rtlStyle = document.createElement('style');
           rtlStyle.id = 'yt-rtl-style';
           rtlStyle.textContent = `
@@ -768,13 +1045,8 @@
           `;
           document.head.appendChild(rtlStyle);
         }
-      }
-    });
-  }
-
-    // Immediate pause of any existing video
-    const nativePlayer = document.querySelector('video');
-    if (nativePlayer) nativePlayer.pause();
+      });
+    }
   }
 
   function removeAggressiveBlock(resumeTime = null) {
@@ -817,8 +1089,19 @@
 
   // Prevent video from playing even for a second (Capture phase)
   document.addEventListener('play', (e) => {
-    if (!isEnabledResolved) return; // Wait until storage is resolved
-    if (isEnabled && e.target.tagName === 'VIDEO' && !e.target.closest('#yt-audio-player-container')) {
+    if (e.target.tagName !== 'VIDEO') return;
+    if (e.target.closest('#yt-audio-player-container')) return; // Don't block our mini player
+    
+    // Block ALL video play until extension state is resolved
+    if (!isEnabledResolved) {
+      e.preventDefault();
+      e.target.pause();
+      return;
+    }
+    
+    // Once resolved, block if extension is enabled
+    if (isEnabled) {
+      e.preventDefault();
       e.target.pause();
     }
   }, true);
@@ -842,17 +1125,28 @@
   async function fetchStreamUrl(videoId, formatId = null) {
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10000);
+      const timeout = setTimeout(() => controller.abort(), 30000); // 30 second timeout for stream extraction
 
       let fetchUrl = `http://127.0.0.1:8000/stream/${videoId}`;
       if (formatId) fetchUrl += `?format_id=${formatId}`;
 
+      console.log('[SaveZone] Fetching stream URL for:', videoId);
       const response = await fetch(fetchUrl, {
         signal: controller.signal
       });
       clearTimeout(timeout);
 
-      if (!response.ok) return null;
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        console.warn(`Server returned ${response.status}: ${text.substring(0, 100)}`);
+        return null;
+      }
+
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        console.warn(`Server returned non-JSON content type: ${contentType}`);
+        return null;
+      }
 
       const data = await response.json();
       if (!data.url) return null;
@@ -867,8 +1161,14 @@
         currentFormatId: data.current_format_id
       };
     } catch (error) {
-      console.error('Failed to fetch from local yt-dlp proxy:', error);
-      console.error('Make sure the python server is running on port 8000!');
+      if (error.name === 'AbortError') {
+        console.warn('Stream fetch timed out (10s). Server may be slow or busy.');
+      } else if (error.name === 'TypeError' && error.message.includes('JSON')) {
+        console.warn('Server returned non-JSON response. Check server logs.');
+      } else {
+        console.warn('Failed to fetch from local yt-dlp proxy:', error.name, error.message);
+      }
+      console.warn('Make sure the Python server is running on port 8000!');
       return null;
     }
   }
@@ -1598,7 +1898,14 @@
 
   function isAdShowing() {
     const moviePlayer = document.getElementById('movie_player');
-    return moviePlayer && (moviePlayer.classList.contains('ad-interrupting') || moviePlayer.classList.contains('ad-showing'));
+    if (!moviePlayer) return false;
+    
+    // Check for actual ad overlay elements (more reliable than class names)
+    const adOverlay = document.querySelector('.ad-showing, .video-ads, .ytp-ad-player-overlay, .ytp-ad-text');
+    if (adOverlay) return true;
+    
+    // Also check class names but be more strict
+    return moviePlayer.classList.contains('ad-interrupting');
   }
 
   // Only updates DOM — never touches playback. Caller is responsible for play/pause.
@@ -1811,6 +2118,10 @@
   }
 
   async function processCurrentVideo() {
+    if (!isEnabledResolved) {
+      setTimeout(processCurrentVideo, 50);
+      return;
+    }
     if (!isEnabled) return;
 
     const videoId = getVideoId();
@@ -1831,7 +2142,8 @@
 
     if (isAdShowing()) {
       if (playerContainer) playerContainer.style.display = 'none';
-      setTimeout(processCurrentVideo, 2000);
+      removeAggressiveBlock(); // Remove block if ad is showing
+      setTimeout(processCurrentVideo, 1000);
       return;
     }
 
@@ -1854,9 +2166,15 @@
     applyAggressiveBlock();
 
     // Read quality preference
-    if (!chrome.runtime?.id) return;
+    if (!chrome.runtime?.id) {
+      removeAggressiveBlock();
+      return;
+    }
     const prefs = await chrome.storage.local.get('preferredFormatId');
-    if (!chrome.runtime?.id) return;
+    if (!chrome.runtime?.id) {
+      removeAggressiveBlock();
+      return;
+    }
     const formatId = prefs.preferredFormatId || null;
 
     setIsLoading(true);
@@ -1865,7 +2183,12 @@
       currentAudioInfo = streamData;
       initAudioPlayer(streamData, startTime);
     } else {
+      // Remove aggressive block on failure and retry
+      removeAggressiveBlock();
       setIsLoading(false);
+      if (currentVideoId === videoId) { // Only retry if we're still on the same video
+        setTimeout(() => processCurrentVideo(), 3000);
+      }
     }
   }
 
@@ -1883,8 +2206,6 @@
       playerContainer = null;
     }
   });
-
-  setTimeout(processCurrentVideo, 100);
 
   // Override pushState to catch all SPA navigation immediately
   const originalPushState = history.pushState;
