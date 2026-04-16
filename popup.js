@@ -144,9 +144,8 @@ function calculateFilteredStats(refBitrate) {
   let filteredDur = 0;
   let filteredUsed = 0;
 
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const nowTime = now.getTime();
+  const todayStr = new Date().toISOString().split('T')[0];
+  const nowTime = new Date().getTime();
 
   for (const dateStr in usageHistory) {
     let include = true;
