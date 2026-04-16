@@ -313,14 +313,15 @@
 
     console.log('[SaveZone] About to inject buttons into:', foundSelector);
     
-    // Create wrapper - simple flex container
+    // Create wrapper - simple flex container matching YouTube's style
     const wrapper = document.createElement('div');
     wrapper.className = 'ytap-native-wrapper';
     wrapper.style.cssText = `
       display: inline-flex !important;
       align-items: center !important;
-      gap: 4px !important;
-      margin-left: 8px !important;
+      gap: 8px !important;
+      margin-left: 12px !important;
+      margin-right: 8px !important;
       visibility: visible !important;
       opacity: 1 !important;
       pointer-events: auto !important;
@@ -328,35 +329,41 @@
       z-index: 9999 !important;
     `;
 
-    // 1. Toggle Button - icon only
-    const toggleBtn = document.createElement('button');
-    toggleBtn.className = 'ytap-native-toggle-btn';
-    toggleBtn.id = 'ytap-native-toggle';
-    toggleBtn.style.cssText = `
-      width: 32px !important;
-      height: 32px !important;
-      border-radius: 50% !important;
+    // Shared button styles - minimal, YouTube-like
+    const btnStyle = `
+      width: 36px !important;
+      height: 36px !important;
+      border-radius: 9px !important;
       display: flex !important;
       align-items: center !important;
       justify-content: center !important;
-      background: #2563eb !important;
+      background: transparent !important;
       border: none !important;
       cursor: pointer !important;
       visibility: visible !important;
       opacity: 1 !important;
+      transition: background 0.2s ease, transform 0.1s ease !important;
+    `;
+
+    // 1. Toggle Button - minimal icon
+    const toggleBtn = document.createElement('button');
+    toggleBtn.className = 'ytap-native-toggle-btn';
+    toggleBtn.id = 'ytap-native-toggle';
+    toggleBtn.style.cssText = btnStyle + `
+      color: var(--yt-spec-text-primary, #fff) !important;
     `;
     toggleBtn.title = 'Toggle SaveZone Audio Mode';
     
     const updateToggleIcon = (enabled) => {
       toggleBtn.innerHTML = isLoading ? `
-        <svg class="ytap-spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2">
+        <svg class="ytap-spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
         </svg>
       ` : `
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           ${enabled ? 
             '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>' :
-            '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>'
+            '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>'
           }
         </svg>
       `;
@@ -371,27 +378,23 @@
       handleStateChange(newState);
       safeSend({ type: 'STATE_CHANGED', enabled: newState });
     });
+    toggleBtn.addEventListener('mouseenter', () => {
+      toggleBtn.style.background = 'rgba(255,255,255,0.1) !important';
+    });
+    toggleBtn.addEventListener('mouseleave', () => {
+      toggleBtn.style.background = 'transparent !important';
+    });
 
-    // 2. Download Button - icon only
+    // 2. Download Button - minimal icon
     const downloadBtn = document.createElement('button');
     downloadBtn.className = 'ytap-native-download-btn';
     downloadBtn.id = 'ytap-native-download';
-    downloadBtn.style.cssText = `
-      width: 32px !important;
-      height: 32px !important;
-      border-radius: 50% !important;
-      display: flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      background: #2563eb !important;
-      border: none !important;
-      cursor: pointer !important;
-      visibility: visible !important;
-      opacity: 1 !important;
+    downloadBtn.style.cssText = btnStyle + `
+      color: var(--yt-spec-text-primary, #fff) !important;
     `;
     downloadBtn.title = 'Download via SaveZone';
     downloadBtn.innerHTML = `
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
         <polyline points="7 10 12 15 17 10"/>
         <line x1="12" y1="15" x2="12" y2="3"/>
