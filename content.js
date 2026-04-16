@@ -242,75 +242,48 @@
   }
 
   function injectNativeButtons(retryCount = 0) {
-    console.log('[SaveZone] injectNativeButtons called, retryCount:', retryCount);
-    
-    // Only inject buttons on video pages, not home page or other pages
-    if (!isVideoPage()) {
-      console.log('[SaveZone] Not a video page, skipping button injection');
-      return;
-    }
-    
-    // Check if already injected
-    if (document.getElementById('ytap-native-toggle')) {
-      console.log('[SaveZone] Button already injected, returning early');
-      return;
-    }
-    
-    // Wait for page to be fully loaded before injecting
-    if (document.readyState !== 'complete') {
-      console.log('[SaveZone] Page not fully loaded, waiting...');
-      window.addEventListener('load', () => {
-        console.log('[SaveZone] Page loaded, starting injection');
-        injectNativeButtons(0);
-      });
-      return;
-    }
-    
-    // Also wait for video element to be available and have dimensions
-    const videoElement = document.querySelector('video.html5-main-video') || 
-                         document.querySelector('video');
-    if (!videoElement) {
-      console.log('[SaveZone] Video element not found, waiting...');
-      const observer = new MutationObserver(() => {
-        const vid = document.querySelector('video.html5-main-video') || document.querySelector('video');
-        if (vid) {
-          observer.disconnect();
-          console.log('[SaveZone] Video element now available');
-          setTimeout(() => injectNativeButtons(0), 500); // Wait a bit for dimensions
-        }
-      });
-      observer.observe(document.body, { childList: true, subtree: true });
-      return;
-    }
-    
-    // Check if video has dimensions (might be 0x0 if not fully rendered)
-    const rect = videoElement.getBoundingClientRect();
-    if (rect.height === 0 || rect.width === 0) {
-      console.log('[SaveZone] Video element has no dimensions, waiting for render...');
-      setTimeout(() => injectNativeButtons(retryCount), 100);
-      return;
-    }
+    if (!chrome.runtime?.id) return;
 
-    // Target the YouTube buttons container (multiple possible selectors)
+    // Only inject buttons on video pages
+    if (!isVideoPage()) return;
+    
+    // Prevent infinite re-injection - check if already injected
+    if (nativeButtonsInjected && document.querySelector('.ytap-native-wrapper')) {
+      return;
+    }
+    
+    // On first load, wait for document to be ready. 
+    // On SPA navigation, it will already be 'complete'.
+    if (document.readyState !== 'complete' && retryCount === 0) {
+      window.addEventListener('load', () => injectNativeButtons(0), { once: true });
+      return;
+    }
+    
+    // Target selectors - inject near video title
     const targetSelectors = [
-      '#top-level-buttons-computed',
-      '#top-level-buttons-inner',
-      '#owner #subscribe-button',
-      'ytd-subscribe-button-renderer',
-      '#channel-header-container'
+      'ytd-watch-metadata #title', // Modern YouTube (2024-2025)
+      '#title.ytd-watch-metadata',
+      'ytd-video-primary-info-renderer #title',
+      '#title.ytd-video-primary-info-renderer',
+      'h1.ytd-video-primary-info-renderer',
+      '#video-title',
+      '#title h1',
+      'ytd-watch-metadata #title-skeleton' // Even if it's a skeleton, we might want to try
     ];
 
     let target = null;
     let foundSelector = null;
     for (const selector of targetSelectors) {
-      const el = document.querySelector(selector);
-      if (el) {
-        foundSelector = selector;
-        if (!el.querySelector('.ytap-native-wrapper')) {
+      const elements = document.querySelectorAll(selector);
+      for (const el of elements) {
+        // Find a visible title element that doesn't have our wrapper yet
+        if (el && el.offsetParent !== null && !el.querySelector('.ytap-native-wrapper')) {
           target = el;
+          foundSelector = selector;
           break;
         }
       }
+      if (target) break;
     }
 
     console.log('[SaveZone] Target search result:', foundSelector ? `Found: ${foundSelector}` : 'No target found', 'target:', target ? 'ELEMENT' : 'NULL');
@@ -431,31 +404,63 @@
     wrapper.appendChild(toggleBtn);
     wrapper.appendChild(downloadBtn);
     
-    // Simple inject into target - no positioning calculations needed
-    target.appendChild(wrapper);
+    // Insert BEFORE target element (so it appears between video and title)
+    if (target.parentNode) {
+      target.parentNode.insertBefore(wrapper, target);
+    } else {
+      target.appendChild(wrapper);
+    }
     
-    console.log('[SaveZone] Buttons injected into action bar');
+    console.log('[SaveZone] Buttons injected between video and title');
+    
+    // Mark as injected to prevent re-injection
+    nativeButtonsInjected = true;
     
     // Keep active icon in sync
     window._updateNativeToggle = updateToggleIcon;
   }
 
+  // Track if buttons are already injected to prevent infinite re-injection
+  let nativeButtonsInjected = false;
+
   // Observer to handle YouTube's dynamic page updates (SPA navigation) with debounce
   let injectionTimeout = null;
-  const nativeObserver = new MutationObserver(() => {
+  const nativeObserver = new MutationObserver((mutations) => {
+    // Only trigger if we see additions to the DOM
+    let shouldTry = false;
+    for (const m of mutations) {
+      if (m.addedNodes.length > 0) {
+        shouldTry = true;
+        break;
+      }
+    }
+    if (!shouldTry) return;
+
+    // Skip if already injected
+    if (nativeButtonsInjected) return;
+
     if (injectionTimeout) clearTimeout(injectionTimeout);
     injectionTimeout = setTimeout(() => {
+      // Still check runtime ID, but DON'T check isEnabled here. 
+      // We need the toggle button even if currently disabled.
       if (!chrome.runtime?.id) return;
       injectNativeButtons();
-    }, 1500);
+    }, 500);
   });
 
   nativeObserver.observe(document.body, { childList: true, subtree: true });
 
   // Listen for YouTube's navigation completion events (more reliable than timeouts)
-  ['yt-navigate-finish', 'yt-page-data-updated', 'yt-visible-tick'].forEach(event => {
+  // Only trigger injection on page navigation, not on every event
+  let lastNavUrl = window.location.href;
+  ['yt-navigate-finish', 'yt-page-data-updated'].forEach(event => {
     window.addEventListener(event, () => {
-      console.log('[SaveZone] YouTube event:', event);
+      // Only inject on URL change (new video)
+      if (window.location.href === lastNavUrl) return;
+      lastNavUrl = window.location.href;
+      
+      // Reset injection flag on navigation
+      nativeButtonsInjected = false;
       injectNativeButtons(0);
     });
   });
@@ -2030,11 +2035,12 @@
     }
     const formatId = prefs.preferredFormatId || null;
 
-    setIsLoading(true);
     const streamData = await fetchStreamUrl(videoId, formatId);
     if (streamData && currentVideoId === videoId) {
       currentAudioInfo = streamData;
       initAudioPlayer(streamData, startTime);
+      // Ensure buttons are injected for the new video
+      setTimeout(() => injectNativeButtons(0), 200);
     } else {
       // Remove aggressive block on failure and retry
       removeAggressiveBlock();
