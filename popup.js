@@ -8,8 +8,16 @@ let currentFilterRange = 'all';
 let isMuted = false;
 let previousVolume = 100;
 let isRestricted = false;
+const API_BASE = 'http://127.0.0.1:8000';
+const API_AUTH_TOKEN = 'savezone-local-2026';
 
 // ── Helpers ──────────────────────────────────────────────
+
+function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set('X-SaveZone-Auth', API_AUTH_TOKEN);
+  return fetch(`${API_BASE}${path}`, { ...options, headers });
+}
 
 function escapeHTML(str) {
   if (!str) return '';
@@ -94,7 +102,7 @@ async function checkEngineStatus() {
   if (!statusEl || !statusText) return;
 
   try {
-    const response = await fetch('http://127.0.0.1:8000/ping');
+    const response = await apiFetch('/ping');
     if (response.ok) {
       const data = await response.json();
       statusEl.style.display = 'none';
@@ -620,7 +628,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const changeSavePathBtn = document.getElementById('changeSavePathBtn');
   const savePathDisplay = document.getElementById('savePathDisplay');
   if (changeSavePathBtn) {
-    fetch('http://127.0.0.1:8000/settings/save_path')
+    apiFetch('/settings/save_path')
       .then(r => r.json())
       .then(data => {
         if (savePathDisplay && data.save_path) {
@@ -639,7 +647,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cleanedPath = cleanedPath.replace(/\\/g, '/');
 
         try {
-          const res = await fetch('http://127.0.0.1:8000/settings/save_path', {
+          const res = await apiFetch('/settings/save_path', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ path: cleanedPath })
@@ -1066,7 +1074,7 @@ document.addEventListener('DOMContentLoaded', () => {
         console.log('[Download] Using cached formats');
         data = cached[cacheKey];
       } else {
-        const res = await fetch(`http://127.0.0.1:8000/formats/${videoId}`);
+        const res = await apiFetch(`/formats/${videoId}`);
         console.log('[Download] Response status:', res.status);
         if (!res.ok) {
           const errText = await res.text();
@@ -1234,7 +1242,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Check if file exists first
         try {
-          const checkRes = await fetch(`http://127.0.0.1:8000/check_file_exists?filename=${encodeURIComponent(filename)}`);
+          const checkRes = await apiFetch(`/check_file_exists?filename=${encodeURIComponent(filename)}`);
           const checkData = await checkRes.json();
 
           if (checkData.exists) {
@@ -1310,7 +1318,7 @@ document.addEventListener('DOMContentLoaded', () => {
     clearHistoryBtn.addEventListener('click', async (e) => {
       e.stopPropagation(); // Prevent toggling the accordion
       try {
-        await fetch('http://127.0.0.1:8000/downloads/clear_history').catch(() => { });
+        await apiFetch('/downloads/clear_history').catch(() => { });
         updateActiveDownloads(); // refresh
       } catch (e) { }
     });
@@ -1426,19 +1434,19 @@ ${isComplete && d.path ? `
         container.querySelectorAll('.dl-pause-btn').forEach(btn => {
           btn.addEventListener('click', (e) => {
             const id = e.currentTarget.getAttribute('data-id');
-            if (id) fetch(`http://127.0.0.1:8000/downloads/${id}/pause`).catch(() => { });
+            if (id) apiFetch(`/downloads/${id}/pause`).catch(() => { });
           });
         });
         container.querySelectorAll('.dl-resume-btn').forEach(btn => {
           btn.addEventListener('click', (e) => {
             const id = e.currentTarget.getAttribute('data-id');
-            if (id) fetch(`http://127.0.0.1:8000/downloads/${id}/resume`).catch(() => { });
+            if (id) apiFetch(`/downloads/${id}/resume`).catch(() => { });
           });
         });
         container.querySelectorAll('.dl-cancel-btn').forEach(btn => {
           btn.addEventListener('click', (e) => {
             const id = e.currentTarget.getAttribute('data-id');
-            if (id) fetch(`http://127.0.0.1:8000/downloads/${id}/cancel`).catch(() => { });
+            if (id) apiFetch(`/downloads/${id}/cancel`).catch(() => { });
           });
         });
 
@@ -1449,7 +1457,7 @@ ${isComplete && d.path ? `
             const encodedPath = e.target.getAttribute('data-path') || e.currentTarget.getAttribute('data-path');
             if (encodedPath) {
               const path = decodeURIComponent(encodedPath);
-              fetch('http://127.0.0.1:8000/reveal?path=' + encodeURIComponent(path)).catch(() => { });
+              apiFetch('/reveal?path=' + encodeURIComponent(path)).catch(() => { });
             }
           });
         });
@@ -1626,7 +1634,7 @@ ${isComplete && d.path ? `
 
         // Check if file exists first
         try {
-          const checkRes = await fetch(`http://127.0.0.1:8000/check_file_exists?filename=${encodeURIComponent(filename)}`);
+          const checkRes = await apiFetch(`/check_file_exists?filename=${encodeURIComponent(filename)}`);
           const checkData = await checkRes.json();
 
           if (checkData.exists) {

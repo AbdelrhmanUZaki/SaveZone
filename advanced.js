@@ -5,6 +5,14 @@ let videoTitle = 'YouTube Video';
 let videoId = null;
 let sortColumn = 'quality';
 let sortDirection = 'desc';
+const API_BASE = 'http://127.0.0.1:8000';
+const API_AUTH_TOKEN = 'savezone-local-2026';
+
+function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set('X-SaveZone-Auth', API_AUTH_TOKEN);
+  return fetch(`${API_BASE}${path}`, { ...options, headers });
+}
 
 function formatBytes(bytes) {
   if (bytes === 0) return '0 B';
@@ -38,7 +46,7 @@ async function loadFormats() {
     if (cached && cached[cacheKey]) {
       data = cached[cacheKey];
     } else {
-      const res = await fetch(`http://127.0.0.1:8000/formats/${videoId}`);
+      const res = await apiFetch(`/formats/${videoId}`);
       if (!res.ok) throw new Error('No formats found. Please open Download in popup first.');
       data = await res.json();
       await chrome.storage.local.set({ [cacheKey]: data });
@@ -220,7 +228,7 @@ function renderTable() {
       
       // Check if file exists first
       try {
-        const checkRes = await fetch(`http://127.0.0.1:8000/check_file_exists?filename=${encodeURIComponent(filename)}`);
+        const checkRes = await apiFetch(`/check_file_exists?filename=${encodeURIComponent(filename)}`);
         const checkData = await checkRes.json();
         
         if (checkData.exists) {

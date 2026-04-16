@@ -16,6 +16,20 @@
   let yOffset = 0;
   let initialX = 0;
   let initialY = 0;
+  
+  // Retry tracking for bad internet handling
+  const MAX_RETRIES = 5;
+  const BASE_RETRY_DELAY = 2000;
+  let streamRetryCount = 0;
+  let reconnectAttempts = 0;
+  const MAX_RECONNECT_ATTEMPTS = 5;
+  const API_BASE = 'http://127.0.0.1:8000';
+  const API_AUTH_TOKEN = 'savezone-local-2026';
+  let loadingVideoId = null;
+  let navigationRequestToken = 0;
+  let pendingNavigationRetry = null;
+  let streamRequestController = null;
+  let lastUserFacingError = null;
 
   function handleStateChange(enabled) {
     console.log('[CONTENT] Applying state change:', enabled);
@@ -33,8 +47,8 @@
     if (isEnabled) {
       // Force process to detect current video (may be new URL after toggle off/on)
       const videoId = getVideoId();
-      if (videoId && videoId !== currentVideoId) {
-        processCurrentVideo();
+      if (videoId && (videoId !== currentVideoId || loadingVideoId === videoId)) {
+        processCurrentVideo(true, videoId);
         return;
       }
 
@@ -72,17 +86,16 @@
           console.log('Cached URL failed, fetching fresh stream:', e.name);
           audioElement.src = '';
           audioElement.dataset.currentUrl = '';
-          currentVideoId = null;
           pendingResumeTime = resumeTime;
-          processCurrentVideo();
+          processCurrentVideo(true, getVideoId());
         });
       } else {
         // No cached audio — fetch fresh. Store resumeTime so processCurrentVideo picks it up.
-        currentVideoId = null;
         pendingResumeTime = resumeTime;
-        processCurrentVideo();
+        processCurrentVideo(true, videoId);
       }
     } else {
+      invalidateNavigationRequest();
       // Scenario 1: Extension turned OFF.
       // Use lastKnownAudioTime (updated by timeupdate) as primary — it's immune
       // to audioElement.currentTime getting corrupted by source reloads.
@@ -132,6 +145,61 @@
       /* context invalidated or other synchronous error */ 
       return Promise.resolve(); 
     }
+  }
+
+  function apiFetch(path, options = {}) {
+    const headers = new Headers(options.headers || {});
+    headers.set('X-SaveZone-Auth', API_AUTH_TOKEN);
+    return fetch(`${API_BASE}${path}`, { ...options, headers });
+  }
+
+  function clearPendingNavigationRetry() {
+    if (pendingNavigationRetry) {
+      clearTimeout(pendingNavigationRetry);
+      pendingNavigationRetry = null;
+    }
+  }
+
+  function abortActiveStreamRequest() {
+    if (streamRequestController) {
+      streamRequestController.abort();
+      streamRequestController = null;
+    }
+  }
+
+  function invalidateNavigationRequest() {
+    navigationRequestToken += 1;
+    loadingVideoId = null;
+    clearPendingNavigationRetry();
+    abortActiveStreamRequest();
+  }
+
+  function isCurrentNavigation(token, videoId) {
+    return token === navigationRequestToken && loadingVideoId === videoId && getVideoId() === videoId;
+  }
+
+  function cleanupNavigationArtifacts() {
+    const errorOverlay = document.getElementById('yt-audio-error-overlay');
+    if (errorOverlay) errorOverlay.remove();
+  }
+
+  function setUserFacingErrorState(error) {
+    lastUserFacingError = error ? { ...error } : null;
+  }
+
+  function clearUserFacingErrorState() {
+    lastUserFacingError = null;
+  }
+
+  function turnOffAudioModeFromError() {
+    sessionStorage.setItem('ytap_enabled', 'false');
+    handleStateChange(false);
+    safeSend({ type: 'STATE_CHANGED', enabled: false });
+  }
+
+  function setMiniplayerTranslate(xPos, yPos, element) {
+    if (!element) return;
+    element.style.transform = `translate3d(${xPos}px, ${yPos}px, 0)`;
   }
 
   // ── Focus Mode (CSS-only hide distractions) ────────────
@@ -241,20 +309,21 @@
            window.location.pathname.startsWith('/embed/');
   }
 
+  function syncNativeButtonState() {
+    if (nativeButtonsInjected && !document.querySelector('.ytap-native-wrapper')) {
+      nativeButtonsInjected = false;
+    }
+  }
+
   function injectNativeButtons(retryCount = 0) {
     if (!chrome.runtime?.id) return;
 
     // Only inject buttons on video pages
     if (!isVideoPage()) return;
+    syncNativeButtonState();
     
-    // Remove any existing buttons first (handles navigation to new video)
     const existingWrapper = document.querySelector('.ytap-native-wrapper');
-    if (existingWrapper) {
-      existingWrapper.remove();
-    }
-    
-    // Prevent infinite re-injection - check if already injected
-    if (nativeButtonsInjected && document.querySelector('.ytap-native-wrapper')) {
+    if (existingWrapper && nativeButtonsInjected) {
       return;
     }
     
@@ -360,14 +429,14 @@
           <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
         </svg>
       ` : `
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          ${enabled ? 
-            '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>' :
-            '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>'
-          }
-        </svg>
-      `;
-    };
+	        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+	          ${enabled ? 
+	            '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>' :
+	            '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>'
+	          }
+	        </svg>
+	      `;
+	    };
 
     updateToggleIcon(isEnabled);
     toggleBtn.addEventListener('click', (e) => {
@@ -445,7 +514,9 @@
     }
     if (!shouldTry) return;
 
-    // Skip if already injected
+    syncNativeButtonState();
+
+    // Skip if already injected and still present
     if (nativeButtonsInjected) return;
 
     if (injectionTimeout) clearTimeout(injectionTimeout);
@@ -459,19 +530,66 @@
 
   nativeObserver.observe(document.body, { childList: true, subtree: true });
 
-  // Listen for YouTube's navigation completion events (more reliable than timeouts)
-  // Only trigger injection on page navigation, not on every event
+  // Debounce timer for navigation events
+  let navDebounceTimer = null;
   let lastNavUrl = window.location.href;
-  ['yt-navigate-finish', 'yt-page-data-updated'].forEach(event => {
-    window.addEventListener(event, () => {
-      // Only inject on URL change (new video)
-      if (window.location.href === lastNavUrl) return;
-      lastNavUrl = window.location.href;
-      
-      // Reset injection flag on navigation
-      nativeButtonsInjected = false;
+
+  // Unified handler for new video detection
+  function handleNewVideo() {
+    // Debounce rapid successive calls
+    if (navDebounceTimer) clearTimeout(navDebounceTimer);
+    navDebounceTimer = setTimeout(() => {
+      doHandleNewVideo();
+    }, 300);
+  }
+
+  function doHandleNewVideo() {
+    if (!isVideoPage()) return;
+    syncNativeButtonState();
+    
+    // Check if video ID actually changed
+    const newVideoId = getVideoId();
+    if (!newVideoId) return;
+    if (newVideoId === loadingVideoId) {
       injectNativeButtons(0);
-    });
+      return;
+    }
+    if (newVideoId === currentVideoId && document.querySelector('.ytap-native-wrapper')) return;
+    
+    // Reset state for new video
+    invalidateNavigationRequest();
+    nativeButtonsInjected = false;
+    streamRetryCount = 0;
+    reconnectAttempts = 0;
+    loadingVideoId = null;
+    
+    // Pause stale audio immediately so only the new navigation can resume playback.
+    if (audioElement) {
+      audioElement.pause();
+    }
+    cleanupNavigationArtifacts();
+    
+    injectNativeButtons(0);
+    processCurrentVideo(true, newVideoId); // Start audio for new video
+  }
+
+  // Listen for YouTube's navigation completion events
+  ['yt-navigate-finish', 'yt-page-data-updated'].forEach(event => {
+    window.addEventListener(event, handleNewVideo);
+  });
+
+  // Fallback: poll for URL changes (handles external links, sidebar clicks, etc.)
+  setInterval(() => {
+    if (window.location.href !== lastNavUrl) {
+      lastNavUrl = window.location.href;
+      doHandleNewVideo();
+    }
+  }, 1000);
+
+  // Handle back/forward navigation
+  window.addEventListener('popstate', () => {
+    lastNavUrl = window.location.href;
+    handleNewVideo();
   });
 
   function setIsLoading(state) {
@@ -758,7 +876,6 @@
       // Apply aggressive block immediately to show overlay on first visit
       const videoId = getVideoId();
       if (videoId) {
-        currentVideoId = videoId;
         applyAggressiveBlock();
       }
     }
@@ -773,12 +890,20 @@
     // Guard: don't show if disabled or no video ID
     if (!isEnabled || !videoId) return;
 
+    const isOverlayTargetActive = () => {
+      const liveVideoId = getVideoId();
+      if (videoId === loadingVideoId || videoId === liveVideoId) {
+        return true;
+      }
+      return loadingVideoId === null && videoId === currentVideoId;
+    };
+
     const hqdefaultUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
     
     // We need to wait for the YouTube player to actually exist before we can attach to it
     const tryShow = (retryCount = 0) => {
       // Stop retrying if state not resolved, disabled, or we navigated to a different video
-      if (!isEnabledResolved || !isEnabled || videoId !== currentVideoId) return;
+      if (!isEnabledResolved || !isEnabled || !isOverlayTargetActive()) return;
 
       const playerEl = document.querySelector('#movie_player, .html5-video-container, ytd-player');
       if (!playerEl) {
@@ -795,7 +920,7 @@
         
         const resolve = (url) => {
           if (resolved) return;
-          if (!isEnabled || videoId !== currentVideoId) return;
+          if (!isEnabled || !isOverlayTargetActive()) return;
           
           resolved = true;
           if (document.getElementById('yt-audio-overlay')) return;
@@ -815,7 +940,7 @@
         // Fallback retry
         if (retryCount < 10) {
           setTimeout(() => {
-            if (isEnabled && videoId === currentVideoId && !document.getElementById('yt-audio-overlay')) {
+            if (isEnabled && isOverlayTargetActive() && !document.getElementById('yt-audio-overlay')) {
               tryShow(retryCount + 1);
             }
           }, 1000);
@@ -827,7 +952,7 @@
         // Retry logic for non-thumbnail styles too
         if (retryCount < 10) {
           setTimeout(() => {
-            if (isEnabled && videoId === currentVideoId && !document.getElementById('yt-audio-overlay')) {
+            if (isEnabled && isOverlayTargetActive() && !document.getElementById('yt-audio-overlay')) {
               tryShow(retryCount + 1);
             }
           }, 1000);
@@ -859,6 +984,166 @@
   function removeAudioOverlay() {
     const overlay = document.getElementById('yt-audio-overlay');
     if (overlay) overlay.remove();
+  }
+
+  function showConnectionError(errorState = null) {
+    const errorInfo = errorState || lastUserFacingError || {
+      title: 'Audio mode could not start',
+      message: 'SaveZone could not load the audio stream for this video.',
+      hint: 'Try again, or switch back to normal video playback.'
+    };
+
+    // Remove any existing error overlay first
+    const existingError = document.getElementById('yt-audio-error-overlay');
+    if (existingError) existingError.remove();
+    
+    // Always apply aggressive block FIRST to ensure video stays hidden
+    applyAggressiveBlock();
+    
+    const playerEl = document.querySelector('#movie_player, .html5-video-container, ytd-player');
+    if (!playerEl) return; // Block applied but no overlay UI yet
+    
+    const errorOverlay = document.createElement('div');
+    errorOverlay.id = 'yt-audio-error-overlay';
+    errorOverlay.innerHTML = `
+      <style>
+        #yt-audio-error-overlay {
+          position: absolute;
+          inset: 0;
+          z-index: 100;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background:
+            radial-gradient(circle at top, rgba(37,99,235,0.12), transparent 45%),
+            rgba(6,10,18,0.9);
+          border-radius: inherit;
+          cursor: default;
+          padding: 24px;
+          box-sizing: border-box;
+          pointer-events: auto;
+        }
+        #yt-audio-error-overlay .error-card {
+          width: min(100%, 420px);
+          padding: 24px 22px;
+          border-radius: 20px;
+          background: rgba(15,23,42,0.92);
+          border: 1px solid rgba(255,255,255,0.08);
+          box-shadow: 0 16px 48px rgba(0,0,0,0.45);
+          text-align: center;
+          color: rgba(255,255,255,0.95);
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        #yt-audio-error-overlay .error-icon {
+          width: 56px;
+          height: 56px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          margin: 0 auto 14px;
+          background: rgba(239,68,68,0.14);
+          border: 1px solid rgba(248,113,113,0.22);
+          border-radius: 50%;
+        }
+        #yt-audio-error-overlay .error-icon svg {
+          color: #f87171;
+        }
+        #yt-audio-error-overlay .error-text {
+          font-size: 18px;
+          font-weight: 700;
+          line-height: 1.3;
+          margin-bottom: 8px;
+        }
+        #yt-audio-error-overlay .error-message {
+          color: rgba(255,255,255,0.78);
+          font-size: 14px;
+          line-height: 1.5;
+          margin-bottom: 8px;
+        }
+        #yt-audio-error-overlay .error-hint {
+          color: rgba(148,163,184,0.95);
+          font-size: 12px;
+          line-height: 1.45;
+        }
+        #yt-audio-error-overlay .error-actions {
+          display: flex;
+          justify-content: center;
+          gap: 10px;
+          flex-wrap: wrap;
+          margin-top: 18px;
+        }
+        #yt-audio-error-overlay .action-btn {
+          min-width: 134px;
+          padding: 10px 16px;
+          border-radius: 10px;
+          font-size: 13px;
+          font-weight: 600;
+          cursor: pointer;
+          transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease;
+        }
+        #yt-audio-error-overlay .action-btn:hover {
+          transform: translateY(-1px);
+        }
+        #yt-audio-error-overlay .retry-btn {
+          background: #2563eb;
+          color: white;
+          border: none;
+        }
+        #yt-audio-error-overlay .retry-btn:hover {
+          background: #1d4ed8;
+        }
+        #yt-audio-error-overlay .secondary-btn {
+          background: rgba(255,255,255,0.04);
+          color: rgba(255,255,255,0.92);
+          border: 1px solid rgba(255,255,255,0.12);
+        }
+        #yt-audio-error-overlay .secondary-btn:hover {
+          background: rgba(255,255,255,0.08);
+          border-color: rgba(255,255,255,0.2);
+        }
+      </style>
+      <div class="error-card" role="alert" aria-live="assertive">
+        <div class="error-icon">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+        </div>
+        <div class="error-text">${errorInfo.title || 'Audio mode could not start'}</div>
+        <div class="error-message">${errorInfo.message || 'SaveZone could not load the audio stream for this video.'}</div>
+        <div class="error-hint">${errorInfo.hint || 'Try again, or switch back to normal video playback.'}</div>
+        <div class="error-actions">
+          <button class="action-btn retry-btn" id="yt-error-retry-btn">Try Again</button>
+          <button class="action-btn secondary-btn" id="yt-error-disable-btn">Watch Video Instead</button>
+        </div>
+      </div>
+    `;
+    
+    playerEl.appendChild(errorOverlay);
+    
+    // Attach retry handler properly
+    const retryBtn = document.getElementById('yt-error-retry-btn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        const errorOverlay = document.getElementById('yt-audio-error-overlay');
+        if (errorOverlay) errorOverlay.remove();
+        clearUserFacingErrorState();
+        streamRetryCount = 0;
+        reconnectAttempts = 0;
+        processCurrentVideo(true, getVideoId());
+      });
+    }
+
+    const disableBtn = document.getElementById('yt-error-disable-btn');
+    if (disableBtn) {
+      disableBtn.addEventListener('click', () => {
+        const errorOverlay = document.getElementById('yt-audio-error-overlay');
+        if (errorOverlay) errorOverlay.remove();
+        clearUserFacingErrorState();
+        turnOffAudioModeFromError();
+      });
+    }
   }
 
   function updateOverlayStyle(newStyle) {
@@ -995,29 +1280,60 @@
     return null;
   }
 
-  async function fetchStreamUrl(videoId, formatId = null) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30000); // 30 second timeout for stream extraction
+  async function fetchStreamUrl(videoId, formatId = null, controller = null) {
+    const activeController = controller || new AbortController();
+    let didTimeout = false;
+    let timeout = null;
+    clearUserFacingErrorState();
 
-      let fetchUrl = `http://127.0.0.1:8000/stream/${videoId}`;
+    try {
+      timeout = setTimeout(() => {
+        didTimeout = true;
+        activeController.abort();
+      }, 60000);
+
+      let fetchUrl = `/stream/${videoId}`;
       if (formatId) fetchUrl += `?format_id=${formatId}`;
 
       console.log('[SaveZone] Fetching stream URL for:', videoId);
-      const response = await fetch(fetchUrl, {
-        signal: controller.signal
+      const response = await apiFetch(fetchUrl, {
+        signal: activeController.signal
       });
       clearTimeout(timeout);
 
       if (!response.ok) {
         const text = await response.text().catch(() => '');
         console.warn(`Server returned ${response.status}: ${text.substring(0, 100)}`);
+        if (response.status === 401 || response.status === 403) {
+          setUserFacingErrorState({
+            title: 'SaveZone could not connect securely',
+            message: 'The local SaveZone engine rejected this request before it could load audio.',
+            hint: 'Reload the page or restart the local engine, then try again.'
+          });
+        } else if (response.status >= 500) {
+          setUserFacingErrorState({
+            title: 'The local audio engine had a problem',
+            message: 'SaveZone reached the local engine, but it failed while preparing this stream.',
+            hint: 'Wait a moment and try again. If it keeps happening, restart the local engine.'
+          });
+        } else {
+          setUserFacingErrorState({
+            title: 'Audio mode could not start',
+            message: 'SaveZone could not prepare the audio stream for this video.',
+            hint: 'Try again, or switch back to normal video playback.'
+          });
+        }
         return null;
       }
 
       const contentType = response.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
         console.warn(`Server returned non-JSON content type: ${contentType}`);
+        setUserFacingErrorState({
+          title: 'SaveZone received an unexpected response',
+          message: 'The local engine answered, but not with the audio data SaveZone expected.',
+          hint: 'Try again. If it keeps happening, restart the local engine.'
+        });
         return null;
       }
 
@@ -1035,14 +1351,36 @@
       };
     } catch (error) {
       if (error.name === 'AbortError') {
-        console.warn('Stream fetch timed out (10s). Server may be slow or busy.');
+        if (didTimeout) {
+          console.warn('Stream fetch timed out after 60s. Server may be slow or busy.');
+          setUserFacingErrorState({
+            title: 'Loading audio took too long',
+            message: 'SaveZone waited for the local engine, but the stream did not become ready in time.',
+            hint: 'Check your connection or let the engine finish warming up, then try again.'
+          });
+        }
       } else if (error.name === 'TypeError' && error.message.includes('JSON')) {
         console.warn('Server returned non-JSON response. Check server logs.');
+        setUserFacingErrorState({
+          title: 'SaveZone received unreadable data',
+          message: 'The local engine responded with data SaveZone could not parse.',
+          hint: 'Try again. If it keeps happening, check the local engine logs.'
+        });
       } else {
         console.warn('Failed to fetch from local yt-dlp proxy:', error.name, error.message);
+        setUserFacingErrorState({
+          title: 'SaveZone could not reach the local engine',
+          message: 'The request for this video failed before audio playback could begin.',
+          hint: 'Make sure the local engine is running, then try again.'
+        });
       }
-      console.warn('Make sure the Python server is running on port 8000!');
+      clearTimeout(timeout);
+      if (error.name !== 'AbortError' || didTimeout) {
+        console.warn('Make sure the Python server is running on port 8000!');
+      }
       return null;
+    } finally {
+      if (timeout) clearTimeout(timeout);
     }
   }
 
@@ -1516,7 +1854,7 @@
           yOffset = result.miniplayerPos.y;
           initialX = xOffset;
           initialY = yOffset;
-          setTranslate(xOffset, yOffset, playerContainer);
+          setMiniplayerTranslate(xOffset, yOffset, playerContainer);
         }
       });
     }
@@ -1603,12 +1941,8 @@
         currentY = e.clientY - initialY;
         xOffset = currentX;
         yOffset = currentY;
-        setTranslate(currentX, currentY, playerContainer);
+        setMiniplayerTranslate(currentX, currentY, playerContainer);
       }
-    }
-
-    function setTranslate(xPos, yPos, el) {
-      el.style.transform = `translate3d(${xPos}px, ${yPos}px, 0)`;
     }
 
     function dragEnd() {
@@ -1800,7 +2134,7 @@
     }
   }
 
-  function initAudioPlayer(streamData, startTime = 0) {
+  function initAudioPlayer(streamData, startTime = 0, loadToken = navigationRequestToken, loadedVideoId = currentVideoId) {
     if (!streamData) return;
 
     // Pause native video to prevent playing both
@@ -1833,6 +2167,8 @@
       audioElement.addEventListener('stalled', () => setIsLoading(true));
 
       audioElement.addEventListener('playing', () => {
+        reconnectAttempts = 0; // Reset reconnect count on successful playback
+        streamRetryCount = 0; // Reset stream retry count on successful playback
         setIsLoading(false);
         lastHeartbeatTime = audioElement.currentTime;
       });
@@ -1918,23 +2254,38 @@
         // Error codes: 1=Aborted, 2=Network, 3=Decode, 4=SourceNotSupported (format error)
         // Attempt recovery for all errors except 1 (aborted)
         if (isEnabled && currentVideoId && error && error.code >= 2) {
-          console.log('Attempting stream recovery for:', currentVideoId, 'error code:', error.code);
-          const currentPos = audioElement.currentTime;
-
-          setIsLoading(true);
-
-          pendingResumeTime = currentPos;
-          currentVideoId = null; // force reload
-          setTimeout(processCurrentVideo, 1000); // Small delay before retry
+          if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            reconnectAttempts++;
+            const delay = BASE_RETRY_DELAY * Math.pow(2, reconnectAttempts - 1);
+            console.log(`[SaveZone] Mid-stream error, reconnect ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${delay}ms`);
+            const currentPos = audioElement.currentTime;
+            setIsLoading(true);
+            pendingResumeTime = currentPos;
+            loadingVideoId = currentVideoId;
+            scheduleVideoRetry(currentVideoId, delay, navigationRequestToken);
+          } else {
+            console.log('[SaveZone] Max mid-stream reconnects exhausted');
+            setIsLoading(false);
+            setUserFacingErrorState({
+              title: 'Playback was interrupted',
+              message: 'SaveZone lost the current audio stream and could not reconnect.',
+              hint: 'Try again, or switch back to normal video playback.'
+            });
+            showConnectionError();
+          }
         }
       });
 
       // Now load src and play — all listeners are already wired above
       setAudioSourceAndSeek(audioElement, streamData.url, startTime)
         .then(() => {
+          if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) {
+            return;
+          }
           setIsLoading(false);
           updatePlayerUI(streamData);
           chrome.storage.local.get(['autoplayEnabled'], (result) => {
+            if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) return;
             if (result.autoplayEnabled !== false) {
               audioElement.play().catch(e => console.log('Audio autoplay failed:', e));
             } else {
@@ -1943,17 +2294,28 @@
           });
         })
         .catch(e => {
+          if (loadToken !== navigationRequestToken) return;
           setIsLoading(false);
           console.log('Audio source load failed:', e.message);
+          setUserFacingErrorState({
+            title: 'Audio file could not be opened',
+            message: 'SaveZone received a stream URL, but playback could not start for this video.',
+            hint: 'Try again, or switch back to normal video playback.'
+          });
+          showConnectionError();
         });
 
     } else {
       // Existing element — load new URL if needed, or seek + play
       setAudioSourceAndSeek(audioElement, streamData.url, startTime)
         .then(() => {
+          if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) {
+            return;
+          }
           setIsLoading(false);
           updatePlayerUI(streamData);
           chrome.storage.local.get(['autoplayEnabled'], (result) => {
+            if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) return;
             if (result.autoplayEnabled !== false) {
               audioElement.play().catch(e => console.log('Play error:', e));
             } else {
@@ -1962,8 +2324,15 @@
           });
         })
         .catch(e => {
+          if (loadToken !== navigationRequestToken) return;
           setIsLoading(false);
           console.log('Audio source load failed (existing):', e.message);
+          setUserFacingErrorState({
+            title: 'SaveZone could not switch to the new video audio',
+            message: 'The player could not load the new stream during navigation.',
+            hint: 'Try again, or switch back to normal video playback.'
+          });
+          showConnectionError();
         });
     }
 
@@ -1973,7 +2342,7 @@
     safeSend({
       type: 'SET_AUDIO',
       audioUrl: streamData.url,
-      videoId: currentVideoId,
+      videoId: loadedVideoId,
       title: streamData.title,
       artist: streamData.artist,
       duration: streamData.duration,
@@ -1985,132 +2354,157 @@
     // Register this tab as having active audio
     safeSend({
       type: 'REGISTER_AUDIO_TAB',
-      videoId: currentVideoId,
+      videoId: loadedVideoId,
       title: streamData.title
     });
   }
 
-  async function processCurrentVideo() {
+  function scheduleVideoRetry(videoId, delay, token) {
+    clearPendingNavigationRetry();
+    pendingNavigationRetry = setTimeout(() => {
+      if (!isCurrentNavigation(token, videoId)) return;
+      processCurrentVideo(true, videoId);
+    }, delay);
+  }
+
+  async function processCurrentVideo(forceReload = false, explicitVideoId = null) {
     if (!isEnabledResolved) {
-      setTimeout(processCurrentVideo, 50);
+      setTimeout(() => processCurrentVideo(forceReload, explicitVideoId), 50);
       return;
     }
-    if (!isEnabled) return;
+    if (!isEnabled) {
+      setIsLoading(false);
+      return;
+    }
 
-    const videoId = getVideoId();
-    
-    // If we left the watch page, clear state and remove overlay
+    const videoId = explicitVideoId || getVideoId();
+
     if (!videoId) {
-      if (currentVideoId) {
-        currentVideoId = null;
-        removeAggressiveBlock();
-        if (playerContainer) playerContainer.style.display = 'none';
-      }
+      invalidateNavigationRequest();
+      currentVideoId = null;
+      currentAudioInfo = null;
+      setIsLoading(false);
+      removeAggressiveBlock();
+      if (playerContainer) playerContainer.style.display = 'none';
       return;
     }
 
-    if (videoId === currentVideoId) return;
+    if (!forceReload) {
+      if (videoId === currentVideoId && !isLoading) return;
+      if (videoId === loadingVideoId) return;
+    }
 
+    invalidateNavigationRequest();
+    const token = navigationRequestToken;
+    loadingVideoId = videoId;
+    currentAudioInfo = null;
+    cleanupNavigationArtifacts();
     setIsLoading(true);
 
     if (isAdShowing()) {
       if (playerContainer) playerContainer.style.display = 'none';
-      removeAggressiveBlock(); // Remove block if ad is showing
-      setTimeout(processCurrentVideo, 1000);
+      removeAggressiveBlock();
+      setIsLoading(false);
+      scheduleVideoRetry(videoId, 1000, token);
       return;
     }
 
-    // If we have a pending resume time (set when toggling ON), use it.
-    // Otherwise read from the native video (new-page scenario).
     const nativePlayer = document.querySelector('video');
     const startTime = (pendingResumeTime > 0)
       ? pendingResumeTime
       : (nativePlayer ? nativePlayer.currentTime : 0);
-    pendingResumeTime = 0; // consume it
+    pendingResumeTime = 0;
 
+    if (audioElement) {
+      audioElement.pause();
+    }
     if (nativePlayer && !nativePlayer.paused) {
       nativePlayer.pause();
     }
 
-    currentVideoId = videoId;
     lastHeartbeatTime = startTime;
-
-    // Apply overlay IMMEDIATELY before fetching stream info for better UX
     applyAggressiveBlock();
 
-    // Read quality preference
     if (!chrome.runtime?.id) {
-      removeAggressiveBlock();
+      if (isCurrentNavigation(token, videoId)) {
+        loadingVideoId = null;
+        setIsLoading(false);
+        removeAggressiveBlock();
+      }
       return;
     }
+
     const prefs = await chrome.storage.local.get('preferredFormatId');
-    if (!chrome.runtime?.id) {
-      removeAggressiveBlock();
+    if (!isCurrentNavigation(token, videoId) || !chrome.runtime?.id) {
+      if (token === navigationRequestToken) {
+        setIsLoading(false);
+      }
       return;
     }
     const formatId = prefs.preferredFormatId || null;
 
-    const streamData = await fetchStreamUrl(videoId, formatId);
-    if (streamData && currentVideoId === videoId) {
+    streamRequestController = new AbortController();
+    let streamData = null;
+    try {
+      streamData = await fetchStreamUrl(videoId, formatId, streamRequestController);
+    } catch (error) {
+      console.error('[SaveZone] Unexpected stream fetch failure:', error);
+      if (isCurrentNavigation(token, videoId)) {
+        loadingVideoId = null;
+        setIsLoading(false);
+        setUserFacingErrorState({
+          title: 'Something unexpected interrupted audio mode',
+          message: 'SaveZone hit an internal error while preparing this video.',
+          hint: 'Try again. If it keeps happening, refresh the page.'
+        });
+        showConnectionError();
+      }
+      streamRequestController = null;
+      return;
+    }
+    if (streamRequestController?.signal.aborted) {
+      if (isCurrentNavigation(token, videoId)) {
+        loadingVideoId = null;
+        setIsLoading(false);
+      }
+      return;
+    }
+    streamRequestController = null;
+
+    if (!isCurrentNavigation(token, videoId)) {
+      return;
+    }
+
+    if (streamData) {
+      streamRetryCount = 0;
+      currentVideoId = videoId;
+      loadingVideoId = null;
       currentAudioInfo = streamData;
-      initAudioPlayer(streamData, startTime);
-      // Ensure buttons are injected for the new video
-      setTimeout(() => injectNativeButtons(0), 200);
+      clearUserFacingErrorState();
+      showAudioOverlay(videoId);
+      initAudioPlayer(streamData, startTime, token, videoId);
+      setTimeout(() => {
+        if (token === navigationRequestToken && getVideoId() === videoId) {
+          injectNativeButtons(0);
+        }
+      }, 200);
     } else {
-      // Remove aggressive block on failure and retry
       removeAggressiveBlock();
-      setIsLoading(false);
-      if (currentVideoId === videoId) { // Only retry if we're still on the same video
-        setTimeout(() => processCurrentVideo(), 3000);
+      streamRetryCount++;
+      if (streamRetryCount <= MAX_RETRIES && isCurrentNavigation(token, videoId)) {
+        const delay = BASE_RETRY_DELAY * Math.pow(2, streamRetryCount - 1);
+        console.log(`[SaveZone] Stream fetch failed, retry ${streamRetryCount}/${MAX_RETRIES} in ${delay}ms`);
+        scheduleVideoRetry(videoId, delay, token);
+      } else if (isCurrentNavigation(token, videoId)) {
+        console.log('[SaveZone] Max retries exhausted - showing error state');
+        loadingVideoId = null;
+        setIsLoading(false);
+        showConnectionError();
       }
     }
   }
 
-  document.addEventListener('yt-navigate-start', () => {
-    // Don't clear immediately - let processCurrentVideo detect new video first
-    if (audioElement) {
-      audioElement.pause();
-    }
-    const nativePlayer = document.querySelector('video');
-    if (nativePlayer) nativePlayer.pause();
-
-    // Force recreation on new video
-    if (playerContainer) {
-      playerContainer.remove();
-      playerContainer = null;
-    }
-  });
-
-  // Override pushState to catch all SPA navigation immediately
-  const originalPushState = history.pushState;
-  history.pushState = function (...args) {
-    originalPushState.apply(this, args);
-    setTimeout(processCurrentVideo, 100);
-  };
-
-  // Also poll for URL changes as fallback
-  let lastUrl = location.href;
-  const urlCheckInterval = setInterval(() => {
-    if (!chrome.runtime?.id) {
-      clearInterval(urlCheckInterval);
-      return;
-    }
-    if (location.href !== lastUrl) {
-      lastUrl = location.href;
-      setTimeout(processCurrentVideo, 100);
-    }
-  }, 500);
-
-  window.addEventListener('yt-page-data-updated', () => {
-    processCurrentVideo();
-  });
-
-  const playButton = document.querySelector('.ytp-play-button, .video-controls .play');
-  if (playButton) {
-    playButton.addEventListener('click', () => {
-      setTimeout(processCurrentVideo, 100);
-    });
-  }
+  
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'PLAY') {

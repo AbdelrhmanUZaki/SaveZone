@@ -1,309 +1,165 @@
 /**
  * SaveZone - Background Service Worker (Manifest V3)
- * Best Practice Audit: 
- * - Statelessness: State is stored in chrome.storage to survive service worker suspension.
- * - Messaging: Asynchronous response handling.
- * - Resource Management: Tab-specific state cleanup.
+ * Keeps tab-scoped playback state so popup/session data stays correct while
+ * unrelated YouTube tabs navigate.
  */
 
-let trackedDownloads = [];
+const API_BASE = 'http://127.0.0.1:8000';
+const API_AUTH_TOKEN = 'savezone-local-2026';
+const SESSION_STATES_KEY = 'sessionStates';
+const LEGACY_SESSION_KEY = 'sessionState';
+const LAST_ACTIVE_SESSION_TAB_KEY = 'lastActiveSessionTabId';
 
-// Track which tabs have active audio playing
-let activeAudioTabs = new Map(); // tabId -> { videoId, title, isPlaying }
+// Track which tabs currently have SaveZone audio active in memory for fast routing.
+let activeAudioTabs = new Map(); // tabId -> { videoId, title, isPlaying, tabId, updatedAt }
 
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  // Register tab as having audio
-  if (message.type === 'REGISTER_AUDIO_TAB') {
-    const tabId = sender.tab?.id;
-    if (tabId) {
-      activeAudioTabs.set(tabId, {
-        videoId: message.videoId,
-        title: message.title,
-        isPlaying: true,
-        tabId: tabId
-      });
-    }
-    sendResponse({ success: true });
+function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  headers.set('X-SaveZone-Auth', API_AUTH_TOKEN);
+  return fetch(`${API_BASE}${path}`, { ...options, headers });
+}
+
+async function getSessionStates() {
+  const result = await chrome.storage.local.get([SESSION_STATES_KEY, LEGACY_SESSION_KEY]);
+  const sessionStates = result[SESSION_STATES_KEY];
+  if (sessionStates && typeof sessionStates === 'object') {
+    return sessionStates;
   }
-  
-  // Unregister tab audio
-  else if (message.type === 'UNREGISTER_AUDIO_TAB') {
-    const tabId = sender.tab?.id;
-    if (tabId) {
+
+  if (result[LEGACY_SESSION_KEY] && typeof result[LEGACY_SESSION_KEY] === 'object') {
+    return { legacy: result[LEGACY_SESSION_KEY] };
+  }
+
+  return {};
+}
+
+async function setSessionStates(sessionStates) {
+  await chrome.storage.local.set({
+    [SESSION_STATES_KEY]: sessionStates
+  });
+  await chrome.storage.local.remove(LEGACY_SESSION_KEY);
+}
+
+async function updateSessionStateForTab(tabId, updater) {
+  const sessionStates = await getSessionStates();
+  const currentState = sessionStates[String(tabId)] || null;
+  const nextState = updater(currentState);
+
+  if (nextState) {
+    sessionStates[String(tabId)] = nextState;
+  } else {
+    delete sessionStates[String(tabId)];
+  }
+
+  await setSessionStates(sessionStates);
+  return nextState;
+}
+
+async function removeSessionStateForTab(tabId) {
+  const sessionStates = await getSessionStates();
+  delete sessionStates[String(tabId)];
+  await setSessionStates(sessionStates);
+
+  const lastActive = await chrome.storage.local.get(LAST_ACTIVE_SESSION_TAB_KEY);
+  if (lastActive[LAST_ACTIVE_SESSION_TAB_KEY] === tabId) {
+    await chrome.storage.local.remove(LAST_ACTIVE_SESSION_TAB_KEY);
+  }
+}
+
+async function setLastActiveSessionTab(tabId) {
+  await chrome.storage.local.set({ [LAST_ACTIVE_SESSION_TAB_KEY]: tabId });
+}
+
+async function getPreferredSessionForPopup() {
+  const [storageResult, tabResult] = await Promise.all([
+    chrome.storage.local.get([SESSION_STATES_KEY, LEGACY_SESSION_KEY, LAST_ACTIVE_SESSION_TAB_KEY]),
+    chrome.tabs.query({ active: true, currentWindow: true })
+  ]);
+
+  const sessionStates = storageResult[SESSION_STATES_KEY] || {};
+  const activeTab = tabResult[0];
+
+  if (activeTab?.id != null) {
+    const activeSession = sessionStates[String(activeTab.id)];
+    if (activeSession) {
+      return activeSession;
+    }
+  }
+
+  const lastActiveTabId = storageResult[LAST_ACTIVE_SESSION_TAB_KEY];
+  if (lastActiveTabId != null) {
+    const lastActiveSession = sessionStates[String(lastActiveTabId)];
+    if (lastActiveSession) {
+      return lastActiveSession;
+    }
+  }
+
+  const trackedActiveTabId = Array.from(activeAudioTabs.values())
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0]?.tabId;
+  if (trackedActiveTabId != null) {
+    const trackedSession = sessionStates[String(trackedActiveTabId)];
+    if (trackedSession) {
+      return trackedSession;
+    }
+  }
+
+  return storageResult[LEGACY_SESSION_KEY] || null;
+}
+
+async function pruneActiveAudioTabs() {
+  if (activeAudioTabs.size === 0) return;
+
+  const tabs = await chrome.tabs.query({});
+  const validTabs = new Map(tabs.map(tab => [tab.id, tab]));
+
+  for (const [tabId] of activeAudioTabs.entries()) {
+    const tab = validTabs.get(tabId);
+    if (!tab || !tab.url || !tab.url.includes('youtube.com')) {
       activeAudioTabs.delete(tabId);
     }
-    sendResponse({ success: true });
   }
-  
-  // Get other tabs with active audio (for switch button)
-  else if (message.type === 'GET_OTHER_ACTIVE_TABS') {
-    const currentTabId = message.currentTabId;
-    chrome.tabs.query({}, (tabs) => {
-      const otherTabs = [];
-      tabs.forEach((tab) => {
-        if (tab.id !== currentTabId && tab.url && tab.url.includes('youtube.com')) {
-          otherTabs.push({ tabId: tab.id, title: tab.title || 'YouTube' });
-        }
-      });
-      sendResponse({ tabs: otherTabs });
-    });
-    return true;
-  }
-  
-  // Pause all other tabs except specified one
-  else if (message.type === 'PAUSE_OTHER_TABS') {
-    const exceptTabId = message.exceptTabId;
-    chrome.tabs.query({}, (tabs) => {
-      const promises = [];
-      tabs.forEach((tab) => {
-        if (tab.id !== exceptTabId && tab.url && tab.url.includes('youtube.com')) {
-          promises.push(chrome.tabs.sendMessage(tab.id, { type: 'PAUSE' }).catch(() => {}));
-        }
-      });
-      Promise.all(promises).then(() => sendResponse({ success: true }));
-    });
-    return true;
-  }
-  
-  else if (message.type === 'SET_AUDIO') {
-    const sessionState = {
-      audioUrl: message.audioUrl,
-      videoId: message.videoId,
-      title: message.title || 'YouTube Audio',
-      artist: message.artist || '',
-      bitrate: message.bitrate || 128,
-      formats: message.formats || [],
-      currentFormatId: message.currentFormatId || null,
-      isPlaying: true
-    };
-    
-    // Persist session state so it survives service worker sleep
-    chrome.storage.local.set({ sessionState });
-    
-    chrome.runtime.sendMessage({
-      type: 'AUDIO_UPDATED',
-      ...sessionState
-    }).catch(() => {});
-    
-    sendResponse({ success: true });
-  } 
-  
-  else if (message.type === 'HEARTBEAT') {
-    const seconds = message.seconds || 0;
-    const bitrate = message.bitrate || 128;
-    // Calculate actual bandwidth used in bytes (1kbps = 1000bps in networking)
-    const bytesUsed = (bitrate * 1000 / 8) * seconds;
-    const today = new Date().toISOString().split('T')[0];
+}
 
-    chrome.storage.local.get(['usageHistory'], (result) => {
-      let history = result.usageHistory || {};
-      if (!history[today]) {
-        history[today] = { duration: 0, used: 0 };
-      }
-      history[today].duration = (history[today].duration || 0) + seconds;
-      history[today].used = (history[today].used || 0) + bytesUsed;
+async function getOtherActiveTabs(currentTabId) {
+  await pruneActiveAudioTabs();
 
-      chrome.storage.local.set({ usageHistory: history });
+  const tabs = await chrome.tabs.query({});
+  const tabMap = new Map(tabs.map(tab => [tab.id, tab]));
+  const otherTabs = [];
 
-      // Calculate aggregate totals
-      let totalDur = 0, totalUsed = 0;
-      for (const date in history) {
-        totalDur += history[date].duration;
-        totalUsed += (history[date].used || 0);
-      }
-
-      chrome.runtime.sendMessage({
-        type: 'STATS_UPDATED',
-        bandwidthUsed: totalUsed,
-        durationListened: totalDur,
-        history: history
-      }).catch(() => {});
+  for (const [tabId, info] of activeAudioTabs.entries()) {
+    if (tabId === currentTabId) continue;
+    const tab = tabMap.get(tabId);
+    if (!tab || !tab.url || !tab.url.includes('youtube.com')) continue;
+    otherTabs.push({
+      tabId,
+      title: info.title || tab.title || 'YouTube'
     });
   }
-  
-  else if (message.type === 'GET_CURRENT_AUDIO') {
-    // Fetch both playback state and history concurrently
-    chrome.storage.local.get(['usageHistory', 'sessionState'], (result) => {
-      const history = result.usageHistory || {};
-      const session = result.sessionState || {};
 
-      let totalDur = 0, totalUsed = 0;
-      for (const date in history) {
-        totalDur += history[date].duration;
-        totalUsed += (history[date].used || 0);
-      }
+  return otherTabs;
+}
 
-      sendResponse({
-        audioUrl: session.audioUrl || null,
-        videoId: session.videoId || null,
-        title: session.title || 'YouTube Audio',
-        artist: session.artist || '',
-        isPlaying: session.isPlaying || false,
-        formats: session.formats || [],
-        currentFormatId: session.currentFormatId || null,
-        bandwidthUsed: totalUsed,
-        durationListened: totalDur,
-        history: history
-      });
-    });
-    return true; // Keep channel open for async sendResponse
-  }
-  
-  else if (message.type === 'TOGGLE_PLAY') {
-    chrome.storage.local.get(['sessionState'], (result) => {
-      if (result.sessionState) {
-        const newState = { ...result.sessionState, isPlaying: message.isPlaying };
-        chrome.storage.local.set({ sessionState: newState });
-        
-        chrome.runtime.sendMessage({
-          type: 'PLAY_STATE_CHANGED',
-          isPlaying: message.isPlaying
-        }).catch(() => {});
-      }
-      sendResponse({ success: true });
-    });
-    return true;
-  }
-  
-  else if (message.type === 'SEEK_NATIVE_PLAYER') {
-    const time = message.time;
-    const tabId = sender.tab?.id;
-    if (!tabId) { sendResponse({ success: false }); return true; }
+async function pauseOtherTrackedTabs(exceptTabId) {
+  await pruneActiveAudioTabs();
 
-    chrome.scripting.executeScript({
-      target: { tabId },
-      world: 'MAIN', // Runs in page context — can access movie_player.seekTo()
-      func: (seekTime) => {
-        try {
-          // Remove blocking style
-          const style = document.getElementById('yt-audio-block-style');
-          if (style) style.remove();
+  const promises = [];
+  for (const tabId of activeAudioTabs.keys()) {
+    if (tabId === exceptTabId) continue;
+    promises.push(chrome.tabs.sendMessage(tabId, { type: 'PAUSE' }).catch(() => {}));
+  }
+  await Promise.all(promises);
+}
 
-          const player = document.getElementById('movie_player');
-          if (player && typeof player.seekTo === 'function') {
-            // Initial seek + play
-            player.seekTo(seekTime, true);
-            player.playVideo();
-
-            // YouTube may override our seek during re-initialization.
-            // Monitor the video position and re-seek until it sticks.
-            let checks = 0;
-            const monitor = setInterval(() => {
-              checks++;
-              const vid = document.querySelector('video');
-              if (!vid || checks > 10) { clearInterval(monitor); return; }
-              if (Math.abs(vid.currentTime - seekTime) > 2) {
-                player.seekTo(seekTime, true);
-              } else {
-                clearInterval(monitor); // Position is correct, stop monitoring
-              }
-            }, 300);
-          } else {
-            const v = document.querySelector('video');
-            if (v) { v.currentTime = seekTime; v.play(); }
-          }
-        } catch (e) {
-          console.warn('SEEK_NATIVE_PLAYER failed:', e);
-        }
-      },
-      args: [time]
-    }).then(() => sendResponse({ success: true }))
-      .catch((e) => {
-        console.warn('executeScript failed:', e);
-        sendResponse({ success: false });
-      });
-
-    return true; // Keep channel open for async response
-  }
-
-  else if (message.type === 'DOWNLOAD_VIDEO') {
-    const { videoId, formatId, title, filename } = message;
-    let endpoint = `http://127.0.0.1:8000/start_download/${videoId}?format_id=${encodeURIComponent(formatId)}`;
-    if (filename) endpoint += `&filename=${encodeURIComponent(filename)}`;
-    
-    fetch(endpoint)
-      .then(r => r.json())
-      .then(data => {
-        sendResponse({ success: true, downloadId: data.download_id, status: data.status });
-      })
-      .catch(e => {
-        sendResponse({ success: false, error: e.message });
-      });
-      
-    return true;
-  }
-  
-  else if (message.type === 'GET_ACTIVE_DOWNLOADS') {
-    fetch('http://127.0.0.1:8000/downloads/status')
-      .then(r => r.json())
-      .then(data => {
-        sendResponse({ downloads: data.downloads || [] });
-      })
-      .catch(e => {
-        sendResponse({ downloads: [] });
-      });
-    return true;
-  }
-  
-  else if (message.type === 'GLOBAL_STATE_CHANGED') {
-    const isEnabled = message.enabled;
-    // Broadcast to all tabs so they can update their global reference
-    chrome.tabs.query({ url: "*://*.youtube.com/*" }, (tabs) => {
-      tabs.forEach(tab => {
-        chrome.tabs.sendMessage(tab.id, { type: 'GLOBAL_STATE_CHANGED', enabled: isEnabled }).catch(() => {});
-      });
-    });
-    sendResponse({ success: true });
-    return true;
-  }
-  
-  else if (message.type === 'TOGGLE_ENABLED_FROM_MINIPLAYER') {
-    // Relay to popup - the popup will handle the toggle
-    chrome.runtime.sendMessage({ type: 'REQUEST_TOGGLE_FROM_MINIPLAYER', tabId: sender.tab?.id }).catch(() => {});
-    sendResponse({ success: true });
-    return true;
-  }
-  
-  else if (message.type === 'REQUEST_TOGGLE_FROM_MINIPLAYER') {
-    // This is handled by popup, no-op here
-    sendResponse({ success: true });
-    return true;
-  }
-  
-  else if (message.type === 'OPEN_POPUP') {
-    // Try to open the extension popup
-    chrome.action.openPopup().catch(() => {
-      // Popup can only be opened on user gesture, not programmatically in most cases
-      console.log('Cannot open popup programmatically - user must click extension icon');
-    });
-    sendResponse({ success: true });
-    return true;
-  }
-  
-  return true;
-});
-
-/**
- * Tab state management: Clear session only when navigating away from the current video.
- * Preserves state for non-video URL changes (search, filters, etc.).
- */
-let lastKnownVideoId = null;
-
-/**
- * Extract video ID from standard YouTube watch URLs.
- * Supports: /watch?v=, /v/, /embed/, /shorts/, /e/
- */
 function extractVideoId(url) {
   try {
     const parsed = new URL(url);
     const pathname = parsed.pathname;
 
-    // /watch?v=VIDEO_ID
     if (pathname.startsWith('/watch')) {
       return parsed.searchParams.get('v');
     }
 
-    // /shorts/VIDEO_ID, /v/VIDEO_ID, /embed/VIDEO_ID, /e/VIDEO_ID
     const match = pathname.match(/^\/(?:shorts|v|embed|e)\/([a-zA-Z0-9_-]{11})/);
     if (match) return match[1];
 
@@ -313,17 +169,333 @@ function extractVideoId(url) {
   }
 }
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.url && changeInfo.url.includes('youtube.com')) {
-    const currentVideoId = extractVideoId(changeInfo.url);
-
-    if (lastKnownVideoId && currentVideoId !== lastKnownVideoId) {
-      // Video ID changed or left video page — clear old session
-      chrome.storage.local.remove('sessionState');
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === 'REGISTER_AUDIO_TAB') {
+    const tabId = sender.tab?.id;
+    if (tabId == null) {
+      sendResponse({ success: false });
+      return true;
     }
 
-    if (currentVideoId) {
-      lastKnownVideoId = currentVideoId;
-    }
+    activeAudioTabs.set(tabId, {
+      videoId: message.videoId,
+      title: message.title,
+      isPlaying: true,
+      tabId,
+      updatedAt: Date.now()
+    });
+    setLastActiveSessionTab(tabId).catch(() => {});
+    sendResponse({ success: true });
   }
+
+  else if (message.type === 'UNREGISTER_AUDIO_TAB') {
+    const tabId = sender.tab?.id;
+    if (tabId != null) {
+      activeAudioTabs.delete(tabId);
+      removeSessionStateForTab(tabId).catch(() => {});
+    }
+    sendResponse({ success: true });
+  }
+
+  else if (message.type === 'GET_OTHER_ACTIVE_TABS') {
+    getOtherActiveTabs(message.currentTabId)
+      .then(tabs => sendResponse({ tabs }))
+      .catch(() => sendResponse({ tabs: [] }));
+    return true;
+  }
+
+  else if (message.type === 'PAUSE_OTHER_TABS') {
+    pauseOtherTrackedTabs(message.exceptTabId)
+      .then(() => sendResponse({ success: true }))
+      .catch(() => sendResponse({ success: false }));
+    return true;
+  }
+
+  else if (message.type === 'SET_AUDIO') {
+    const tabId = sender.tab?.id;
+    if (tabId == null) {
+      sendResponse({ success: false });
+      return true;
+    }
+
+    const sessionState = {
+      tabId,
+      audioUrl: message.audioUrl,
+      videoId: message.videoId,
+      title: message.title || 'YouTube Audio',
+      artist: message.artist || '',
+      bitrate: message.bitrate || 128,
+      formats: message.formats || [],
+      currentFormatId: message.currentFormatId || null,
+      isPlaying: true,
+      updatedAt: Date.now()
+    };
+
+    updateSessionStateForTab(tabId, () => sessionState)
+      .then(() => {
+        activeAudioTabs.set(tabId, {
+          videoId: sessionState.videoId,
+          title: sessionState.title,
+          isPlaying: true,
+          tabId,
+          updatedAt: sessionState.updatedAt
+        });
+        return setLastActiveSessionTab(tabId);
+      })
+      .then(() => chrome.runtime.sendMessage({
+        type: 'AUDIO_UPDATED',
+        ...sessionState
+      }).catch(() => {}))
+      .finally(() => sendResponse({ success: true }));
+
+    return true;
+  }
+
+  else if (message.type === 'HEARTBEAT') {
+    const seconds = message.seconds || 0;
+    const bitrate = message.bitrate || 128;
+    const bytesUsed = (bitrate * 1000 / 8) * seconds;
+    const today = new Date().toISOString().split('T')[0];
+
+    chrome.storage.local.get(['usageHistory'], (result) => {
+      const history = result.usageHistory || {};
+      if (!history[today]) {
+        history[today] = { duration: 0, used: 0 };
+      }
+      history[today].duration = (history[today].duration || 0) + seconds;
+      history[today].used = (history[today].used || 0) + bytesUsed;
+
+      chrome.storage.local.set({ usageHistory: history });
+
+      let totalDur = 0;
+      let totalUsed = 0;
+      for (const date in history) {
+        totalDur += history[date].duration;
+        totalUsed += (history[date].used || 0);
+      }
+
+      chrome.runtime.sendMessage({
+        type: 'STATS_UPDATED',
+        bandwidthUsed: totalUsed,
+        durationListened: totalDur,
+        history
+      }).catch(() => {});
+    });
+  }
+
+  else if (message.type === 'GET_CURRENT_AUDIO') {
+    Promise.all([
+      chrome.storage.local.get(['usageHistory']),
+      getPreferredSessionForPopup()
+    ]).then(([usageResult, session]) => {
+      const history = usageResult.usageHistory || {};
+      let totalDur = 0;
+      let totalUsed = 0;
+      for (const date in history) {
+        totalDur += history[date].duration;
+        totalUsed += (history[date].used || 0);
+      }
+
+      sendResponse({
+        audioUrl: session?.audioUrl || null,
+        videoId: session?.videoId || null,
+        title: session?.title || 'YouTube Audio',
+        artist: session?.artist || '',
+        isPlaying: session?.isPlaying || false,
+        formats: session?.formats || [],
+        currentFormatId: session?.currentFormatId || null,
+        bandwidthUsed: totalUsed,
+        durationListened: totalDur,
+        history
+      });
+    }).catch(() => sendResponse({
+      audioUrl: null,
+      videoId: null,
+      title: 'YouTube Audio',
+      artist: '',
+      isPlaying: false,
+      formats: [],
+      currentFormatId: null,
+      bandwidthUsed: 0,
+      durationListened: 0,
+      history: {}
+    }));
+    return true;
+  }
+
+  else if (message.type === 'TOGGLE_PLAY') {
+    const tabId = sender.tab?.id;
+    if (tabId == null) {
+      sendResponse({ success: false });
+      return true;
+    }
+
+    updateSessionStateForTab(tabId, (currentState) => {
+      if (!currentState) return currentState;
+      return {
+        ...currentState,
+        isPlaying: message.isPlaying,
+        updatedAt: Date.now()
+      };
+    }).then((nextState) => {
+      if (nextState) {
+        const activeTab = activeAudioTabs.get(tabId);
+        if (activeTab) {
+          activeAudioTabs.set(tabId, {
+            ...activeTab,
+            isPlaying: message.isPlaying,
+            updatedAt: Date.now()
+          });
+        }
+        if (message.isPlaying) {
+          setLastActiveSessionTab(tabId).catch(() => {});
+        }
+        chrome.runtime.sendMessage({
+          type: 'PLAY_STATE_CHANGED',
+          isPlaying: message.isPlaying
+        }).catch(() => {});
+      }
+      sendResponse({ success: true });
+    }).catch(() => sendResponse({ success: false }));
+    return true;
+  }
+
+  else if (message.type === 'SEEK_NATIVE_PLAYER') {
+    const time = message.time;
+    const tabId = sender.tab?.id;
+    if (!tabId) {
+      sendResponse({ success: false });
+      return true;
+    }
+
+    chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: (seekTime) => {
+        try {
+          const style = document.getElementById('yt-audio-block-style');
+          if (style) style.remove();
+
+          const player = document.getElementById('movie_player');
+          if (player && typeof player.seekTo === 'function') {
+            player.seekTo(seekTime, true);
+            player.playVideo();
+
+            let checks = 0;
+            const monitor = setInterval(() => {
+              checks++;
+              const vid = document.querySelector('video');
+              if (!vid || checks > 10) {
+                clearInterval(monitor);
+                return;
+              }
+              if (Math.abs(vid.currentTime - seekTime) > 2) {
+                player.seekTo(seekTime, true);
+              } else {
+                clearInterval(monitor);
+              }
+            }, 300);
+          } else {
+            const v = document.querySelector('video');
+            if (v) {
+              v.currentTime = seekTime;
+              v.play();
+            }
+          }
+        } catch (e) {
+          console.warn('SEEK_NATIVE_PLAYER failed:', e);
+        }
+      },
+      args: [time]
+    }).then(() => sendResponse({ success: true }))
+      .catch(() => sendResponse({ success: false }));
+
+    return true;
+  }
+
+  else if (message.type === 'DOWNLOAD_VIDEO') {
+    const { videoId, formatId, filename } = message;
+    const params = new URLSearchParams();
+    if (formatId != null) params.set('format_id', formatId);
+    if (filename) params.set('filename', filename);
+
+    apiFetch(`/start_download/${videoId}?${params.toString()}`)
+      .then(r => r.json())
+      .then(data => {
+        sendResponse({
+          success: true,
+          downloadId: data.download_id,
+          status: data.status,
+          renamed_old: data.renamed_old
+        });
+      })
+      .catch(e => {
+        sendResponse({ success: false, error: e.message });
+      });
+
+    return true;
+  }
+
+  else if (message.type === 'GET_ACTIVE_DOWNLOADS') {
+    apiFetch('/downloads/status')
+      .then(r => r.json())
+      .then(data => sendResponse({ downloads: data.downloads || [] }))
+      .catch(() => sendResponse({ downloads: [] }));
+    return true;
+  }
+
+  else if (message.type === 'GLOBAL_STATE_CHANGED') {
+    const isEnabled = message.enabled;
+    chrome.tabs.query({ url: '*://*.youtube.com/*' }, (tabs) => {
+      tabs.forEach(tab => {
+        chrome.tabs.sendMessage(tab.id, { type: 'GLOBAL_STATE_CHANGED', enabled: isEnabled }).catch(() => {});
+      });
+    });
+    sendResponse({ success: true });
+    return true;
+  }
+
+  else if (message.type === 'TOGGLE_ENABLED_FROM_MINIPLAYER') {
+    chrome.runtime.sendMessage({ type: 'REQUEST_TOGGLE_FROM_MINIPLAYER', tabId: sender.tab?.id }).catch(() => {});
+    sendResponse({ success: true });
+    return true;
+  }
+
+  else if (message.type === 'REQUEST_TOGGLE_FROM_MINIPLAYER') {
+    sendResponse({ success: true });
+    return true;
+  }
+
+  else if (message.type === 'OPEN_POPUP') {
+    chrome.action.openPopup().catch(() => {
+      console.log('Cannot open popup programmatically - user must click extension icon');
+    });
+    sendResponse({ success: true });
+    return true;
+  }
+
+  return true;
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (!changeInfo.url || !changeInfo.url.includes('youtube.com')) return;
+
+  const currentVideoId = extractVideoId(changeInfo.url);
+
+  getSessionStates()
+    .then(sessionStates => {
+      const existingSession = sessionStates[String(tabId)];
+      if (!existingSession) return;
+
+      if (!currentVideoId || currentVideoId !== existingSession.videoId) {
+        activeAudioTabs.delete(tabId);
+        return removeSessionStateForTab(tabId);
+      }
+    })
+    .catch(() => {});
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  activeAudioTabs.delete(tabId);
+  removeSessionStateForTab(tabId).catch(() => {});
 });
