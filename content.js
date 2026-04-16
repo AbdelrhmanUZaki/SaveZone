@@ -334,11 +334,13 @@
 
     console.log('[SaveZone] About to inject buttons into:', foundSelector);
     
+    // Create wrapper - simple flex container
     const wrapper = document.createElement('div');
     wrapper.className = 'ytap-native-wrapper';
     wrapper.style.cssText = `
       display: inline-flex !important;
       align-items: center !important;
+      gap: 4px !important;
       margin-left: 8px !important;
       visibility: visible !important;
       opacity: 1 !important;
@@ -347,42 +349,41 @@
       z-index: 9999 !important;
     `;
 
-    // 1. Toggle Button
+    // 1. Toggle Button - icon only
     const toggleBtn = document.createElement('button');
-    toggleBtn.className = 'ytap-native-toggle-btn yt-spec-button-shape-next yt-spec-button-shape-next--outline yt-spec-button-shape-next--mono yt-spec-button-shape-next--size-m yt-spec-button-shape-next--icon-leading';
+    toggleBtn.className = 'ytap-native-toggle-btn';
     toggleBtn.id = 'ytap-native-toggle';
     toggleBtn.style.cssText = `
-      margin-right: 8px !important;
-      flex-shrink: 0 !important;
-      padding: 0 16px !important;
-      min-width: max-content !important;
+      width: 32px !important;
+      height: 32px !important;
+      border-radius: 50% !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      background: #2563eb !important;
+      border: none !important;
+      cursor: pointer !important;
       visibility: visible !important;
       opacity: 1 !important;
     `;
-    toggleBtn.title = 'Toggle Audio Mode';
+    toggleBtn.title = 'Toggle SaveZone Audio Mode';
     
-    const updateToggleLabel = (enabled) => {
-      const label = isLoading ? 'Loading...' : (enabled ? 'SZ ON' : 'SZ OFF');
-      toggleBtn.innerHTML = `
-        <div class="yt-spec-button-shape-next__icon" style="color: ${enabled ? 'var(--ytap-accent, #2563eb)' : 'currentColor'}">
-          ${isLoading ? `
-            <svg class="ytap-spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
-            </svg>
-          ` : `
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
-              <line x1="12" y1="2" x2="12" y2="12"/>
-            </svg>
-          `}
-        </div>
-        <div class="yt-spec-button-shape-next__button-text-content" style="color: ${enabled ? 'var(--ytap-accent, #2563eb)' : 'currentColor'}; overflow: visible !important; text-overflow: clip !important; white-space: nowrap !important;">
-          ${label}
-        </div>
+    const updateToggleIcon = (enabled) => {
+      toggleBtn.innerHTML = isLoading ? `
+        <svg class="ytap-spin" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2">
+          <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+        </svg>
+      ` : `
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2">
+          ${enabled ? 
+            '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>' :
+            '<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>'
+          }
+        </svg>
       `;
     };
 
-    updateToggleLabel(isEnabled);
+    updateToggleIcon(isEnabled);
     toggleBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -392,28 +393,30 @@
       safeSend({ type: 'STATE_CHANGED', enabled: newState });
     });
 
-    // 2. Download Button
+    // 2. Download Button - icon only
     const downloadBtn = document.createElement('button');
-    downloadBtn.className = 'ytap-native-download-btn yt-spec-button-shape-next yt-spec-button-shape-next--outline yt-spec-button-shape-next--mono yt-spec-button-shape-next--size-m yt-spec-button-shape-next--icon-leading';
+    downloadBtn.className = 'ytap-native-download-btn';
     downloadBtn.id = 'ytap-native-download';
     downloadBtn.style.cssText = `
-      flex-shrink: 0 !important;
-      width: auto !important;
-      min-width: max-content !important;
-      padding: 0 16px !important;
+      width: 32px !important;
+      height: 32px !important;
+      border-radius: 50% !important;
+      display: flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      background: #2563eb !important;
+      border: none !important;
+      cursor: pointer !important;
       visibility: visible !important;
       opacity: 1 !important;
     `;
     downloadBtn.title = 'Download via SaveZone';
     downloadBtn.innerHTML = `
-      <div class="yt-spec-button-shape-next__icon">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-          <polyline points="7 10 12 15 17 10"/>
-          <line x1="12" y1="15" x2="12" y2="3"/>
-        </svg>
-      </div>
-      <div class="yt-spec-button-shape-next__button-text-content" style="overflow: visible !important; text-overflow: clip !important; white-space: nowrap !important;">SZ Download</div>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+        <polyline points="7 10 12 15 17 10"/>
+        <line x1="12" y1="15" x2="12" y2="3"/>
+      </svg>
     `;
 
     downloadBtn.addEventListener('click', (e) => {
@@ -421,7 +424,6 @@
       e.stopPropagation();
       if (chrome.runtime?.id) {
         chrome.storage.local.set({ openDownloadPanel: true });
-        // Ask background to open popup
         chrome.runtime.sendMessage({ type: 'OPEN_POPUP' });
       }
     });
@@ -429,162 +431,13 @@
     wrapper.appendChild(toggleBtn);
     wrapper.appendChild(downloadBtn);
     
-    // Position buttons below the video player
-    console.log('[SaveZone] Using video-relative positioning approach');
+    // Simple inject into target - no positioning calculations needed
+    target.appendChild(wrapper);
     
-    // Find the video element - use multiple selectors with fallbacks
-    // Check in order of reliability for getting video position
-    // Note: videoElement already declared at top of function
-    const moviePlayer = document.querySelector('#movie_player');
-    const videoContainer = document.querySelector('.html5-video-container');
-    const playerElement = document.querySelector('#player');
+    console.log('[SaveZone] Buttons injected into action bar');
     
-    console.log('[SaveZone] Video element:', videoElement ? 'FOUND' : 'NOT FOUND');
-    console.log('[SaveZone] Movie player:', moviePlayer ? 'FOUND' : 'NOT FOUND');
-    console.log('[SaveZone] Video container:', videoContainer ? 'FOUND' : 'NOT FOUND');
-    console.log('[SaveZone] Player element:', playerElement ? 'FOUND' : 'NOT FOUND');
-    
-    // Calculate position relative to video
-    let buttonTop, buttonLeft;
-    
-    // Priority: video element > movie player > video container > player
-    // Video element gives actual video bounds, others are container approximations
-    let targetElement = videoElement;
-    
-    if (!targetElement && moviePlayer) {
-      // Use movie player but get its inner video element if possible
-      const innerVideo = moviePlayer.querySelector('video');
-      if (innerVideo) {
-        targetElement = innerVideo;
-        console.log('[SaveZone] Using inner video from movie player');
-      } else {
-        targetElement = moviePlayer;
-      }
-    }
-    
-    if (!targetElement && videoContainer) {
-      const innerVideo = videoContainer.querySelector('video');
-      if (innerVideo) {
-        targetElement = innerVideo;
-        console.log('[SaveZone] Using inner video from container');
-      } else {
-        targetElement = videoContainer;
-      }
-    }
-    
-    if (!targetElement && playerElement) {
-      targetElement = playerElement;
-    }
-    
-    if (targetElement) {
-      const rect = targetElement.getBoundingClientRect();
-      const scrollY = window.scrollY || window.pageYOffset;
-      console.log('[SaveZone] Target element rect - top:', rect.top, 'bottom:', rect.bottom, 'left:', rect.left, 'width:', rect.width);
-      console.log('[SaveZone] ScrollY:', scrollY);
-      
-      // Position relative to the page (so it scrolls with the page)
-      // Use rect.bottom which is the actual bottom edge of the video
-      buttonTop = rect.bottom + scrollY + 8; // 8px below video, in page coordinates
-      buttonLeft = rect.left + (rect.width / 2); // center horizontally
-      
-      console.log('[SaveZone] Calculated buttonTop from rect.bottom:', rect.bottom, '+ scrollY:', scrollY, '= buttonTop:', buttonTop);
-    } else {
-      console.log('[SaveZone] No video elements found, using viewport fallback');
-      buttonTop = window.innerHeight * 0.4 + (window.scrollY || 0);
-      buttonLeft = window.innerWidth / 2;
-    }
-    
-    console.log('[SaveZone] Button position - top:', buttonTop, 'left:', buttonLeft);
-    
-    // Use absolute positioning so it scrolls with the page
-    // Append to body with calculated absolute position
-    document.body.appendChild(wrapper);
-    
-    // Apply absolute positioning so buttons scroll with the page
-    wrapper.style.cssText = `
-      position: absolute !important;
-      top: ${buttonTop}px !important;
-      left: ${buttonLeft}px !important;
-      z-index: 99999999 !important;
-      display: inline-flex !important;
-      align-items: center !important;
-      background: #1a1a1a !important;
-      border-radius: 24px !important;
-      padding: 6px !important;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.5) !important;
-      visibility: visible !important;
-      opacity: 1 !important;
-      transform: translateX(-50%) !important;
-    `;
-    
-    // Style toggle button
-    toggleBtn.style.cssText = `
-      margin-right: 6px !important;
-      padding: 10px 16px !important;
-      background: #2563eb !important;
-      color: white !important;
-      border: none !important;
-      border-radius: 20px !important;
-      cursor: pointer !important;
-      font-weight: 600 !important;
-      font-size: 14px !important;
-      visibility: visible !important;
-      opacity: 1 !important;
-    `;
-    toggleBtn.textContent = 'SZ ON/OFF';
-    
-    // Style download button
-    downloadBtn.style.cssText = `
-      padding: 10px 16px !important;
-      background: #2563eb !important;
-      color: white !important;
-      border: none !important;
-      border-radius: 20px !important;
-      cursor: pointer !important;
-      font-weight: 600 !important;
-      font-size: 14px !important;
-      visibility: visible !important;
-      opacity: 1 !important;
-    `;
-    downloadBtn.textContent = 'Download';
-    
-    console.log('[SaveZone] Buttons injected with video-relative positioning');
-    console.log('[SaveZone] Buttons appended to body');
-    
-    // Debug: Log computed styles and position
-    requestAnimationFrame(() => {
-      const style = window.getComputedStyle(wrapper);
-      console.log('[SaveZone] Wrapper computed display:', style.display);
-      console.log('[SaveZone] Wrapper computed visibility:', style.visibility);
-      console.log('[SaveZone] Wrapper computed opacity:', style.opacity);
-      console.log('[SaveZone] Wrapper computed position:', style.position);
-      console.log('[SaveZone] Wrapper computed top:', style.top);
-      console.log('[SaveZone] Wrapper computed left:', style.left);
-      console.log('[SaveZone] Wrapper clientHeight:', wrapper.clientHeight);
-      console.log('[SaveZone] Wrapper offsetWidth:', wrapper.offsetWidth);
-      
-      const btn = wrapper.querySelector('button');
-      if (btn) {
-        const btnStyle = window.getComputedStyle(btn);
-        console.log('[SaveZone] Button computed display:', btnStyle.display);
-        console.log('[SaveZone] Button computed visibility:', btnStyle.visibility);
-      }
-      
-      // Check actual position in viewport
-      const rect = wrapper.getBoundingClientRect();
-      console.log('[SaveZone] Wrapper actual rect - top:', rect.top, 'left:', rect.left, 'right:', rect.right, 'bottom:', rect.bottom);
-      console.log('[SaveZone] Viewport width:', window.innerWidth, 'height:', window.innerHeight);
-      
-      // Debug video element position
-      const videoEl = document.querySelector('.html5-main-video');
-      if (videoEl) {
-        const vpRect = videoEl.getBoundingClientRect();
-        console.log('[SaveZone] Video element actual rect - top:', vpRect.top, 'bottom:', vpRect.bottom, 'width:', vpRect.width);
-      }
-    });
-
-    // Keep active label in sync
-    window._updateNativeToggle = updateToggleLabel;
+    // Keep active icon in sync
+    window._updateNativeToggle = updateToggleIcon;
   }
 
   // Observer to handle YouTube's dynamic page updates (SPA navigation) with debounce
