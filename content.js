@@ -752,6 +752,12 @@
     if (isEnabled) {
       restoreFocusMode();
       restoreAutoplay();
+      // Apply aggressive block immediately to show overlay on first visit
+      const videoId = getVideoId();
+      if (videoId) {
+        currentVideoId = videoId;
+        applyAggressiveBlock();
+      }
     }
     processCurrentVideo();
     injectNativeButtons();
