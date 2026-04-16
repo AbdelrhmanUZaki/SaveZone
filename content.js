@@ -1915,10 +1915,10 @@
         const msg = error ? `Code ${error.code}; Message: ${error.message}` : 'Unknown error event';
         console.error('Audio element error details:', msg);
 
-        // Error codes: 1=Aborted, 2=Network, 3=Decode, 4=SourceNotSupported (likely empty src during nav)
-        // Skip recovery for code 4 (empty src) - normal during navigation
-        if (isEnabled && currentVideoId && error && error.code >= 2 && error.code !== 4) {
-          console.log('Attempting stream recovery for:', currentVideoId);
+        // Error codes: 1=Aborted, 2=Network, 3=Decode, 4=SourceNotSupported (format error)
+        // Attempt recovery for all errors except 1 (aborted)
+        if (isEnabled && currentVideoId && error && error.code >= 2) {
+          console.log('Attempting stream recovery for:', currentVideoId, 'error code:', error.code);
           const currentPos = audioElement.currentTime;
 
           setIsLoading(true);
