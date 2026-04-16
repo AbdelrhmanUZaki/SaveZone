@@ -50,16 +50,8 @@ install_service() {
     <string>com.youtube-audio-engine</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$UV_BIN</string>
-        <string>run</string>
-        <string>--project</string>
-        <string>$PROJECT_DIR</string>
-        <string>uvicorn</string>
-        <string>server:app</string>
-        <string>--host</string>
-        <string>127.0.0.1</string>
-        <string>--port</string>
-        <string>8000</string>
+        <string>/bin/bash</string>
+        <string>$PROJECT_DIR/run_engine.sh</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -178,10 +170,11 @@ fi
 echo "📦 Synchronizing dependencies..."
 uv sync --no-dev
 
-# 4. Launch the engine
+# 4. Launch the engine with health monitoring
 echo "✅ Everything is ready!"
 echo "📡 Starting server on http://127.0.0.1:8000"
+echo "🔄 Health monitoring enabled (auto-restart on failure)"
 echo "💡 Pro-tip: Run './start_audio_engine.sh --install' to run permanently in background."
 echo "------------------------------------------"
 
-uv run uvicorn server:app --host 127.0.0.1 --port 8000
+exec "$PROJECT_DIR/run_engine.sh"

@@ -39,14 +39,15 @@ if %errorlevel% neq 0 (
 echo 📦 Synchronizing dependencies...
 uv sync --no-dev
 
-:: 4. Launch the engine
+:: 4. Launch the engine with health monitoring
 echo ✅ Everything is ready!
 echo 📡 Starting server on http://127.0.0.1:8000
+echo 🔄 Health monitoring enabled (auto-restart on failure)
 echo 🔒 Keep this window open while using the extension.
 echo 💡 Pro-tip: Run 'start_audio_engine.bat --install' to run permanently in bg.
 echo ------------------------------------------
 
-uv run uvicorn server:app --host 127.0.0.1 --port 8000
+powershell -ExecutionPolicy Bypass -File "%~dp0run_engine.ps1" -Foreground
 pause
 exit /b 0
 
@@ -60,7 +61,7 @@ set ENGINE_MODE=service
 set PYTHONDONTWRITEBYTECODE=1
 
 uv sync --no-dev >> engine.log 2>&1
-uv run uvicorn server:app --host 127.0.0.1 --port 8000 >> engine.log 2>&1
+powershell -ExecutionPolicy Bypass -File "%~dp0run_engine.ps1" >> engine.log 2>&1
 exit /b 0
 
 :INSTALL
