@@ -177,4 +177,4 @@ echo "🔄 Health monitoring enabled (auto-restart on failure)"
 echo "💡 Pro-tip: Run './start_audio_engine.sh --install' to run permanently in background."
 echo "------------------------------------------"
 
-exec "$PROJECT_DIR/run_engine.sh"
+"$PROJECT_DIR/run_engine.sh" --foreground
