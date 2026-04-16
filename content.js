@@ -235,11 +235,15 @@
       ytd-compact-movie-renderer, ytd-compact-video-renderer { display: none !important; }
     `,
     hideEndScreen: `
-      .ytp-ce-element, .ytp-end-screen, .ytp-cards-teaser { display: none !important; }
+      .ytp-ce-element, .ytp-ce-video, .ytp-end-screen, .ytp-ce-covering-overlay, 
+      .ytp-ce-covering-image, .ytp-ce-covering-playlist, .ytp-ce-covering-channel,
+      .ytp-cards-teaser, .ytp-ce-video-title { display: none !important; }
     `,
     hideShorts: `
-      ytd-reel-shelf-renderer, ytd-rich-section-renderer:has(ytd-rich-grid-media[is-shorts]) { display: none !important; }
-      ytd-reel-shelf-renderer ~ *, yt-horizontal-list-renderer { display: none !important; }
+      ytd-reel-shelf-renderer, ytd-shelf-renderer[shelf-style="SHORTS"] { display: none !important; }
+      ytd-rich-section-renderer:has([is-shorts]), ytd-rich-item-renderer:has([is-shorts]) { display: none !important; }
+      ytd-guide-entry-renderer:has([title="Shorts"]), ytd-mini-guide-entry-renderer:has([title="Shorts"]) { display: none !important; }
+      ytd-reel-shelf-renderer ~ *, [is-shorts] { display: none !important; }
     `
   };
 

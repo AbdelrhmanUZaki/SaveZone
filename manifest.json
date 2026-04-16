@@ -3,7 +3,7 @@
   "name": "SaveZone",
   "short_name": "SaveZone",
   "version": "1.0.0",
-  "description": "Stream YouTube as audio-only to save bandwidth, enjoy a floating mini-player, and download high-quality media with ease.",
+  "description": "Stream YouTube as audio-only to save bandwidth with a floating mini-player. Download high-quality audio/video, track bandwidth saved, hide YouTube distractions with Focus Mode, customize overlay styles, and control playback speed. Features include auto-play, RTL title support, dark/light themes, and advanced download options.",
   "author": "Abdelrahman Zaki",
   "permissions": [
     "activeTab",
