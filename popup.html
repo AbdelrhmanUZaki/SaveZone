@@ -6,7 +6,7 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 
-<body>
+<body class="light-mode">
   <div class="toast-container" id="toastContainer"></div>
   <div class="popup-container">
     <!-- Header -->
@@ -31,14 +31,12 @@
           </svg>
         </button>
         <button class="setup-icon-btn" id="themeToggleBtn" title="Toggle light/dark mode">
-          <!-- Moon icon: default dark mode -->
           <svg id="themeIconMoon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
           </svg>
-          <!-- Sun icon: shown in light mode -->
           <svg id="themeIconSun" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="5" />
             <line x1="12" y1="1" x2="12" y2="3" />
             <line x1="12" y1="21" x2="12" y2="23" />
@@ -206,6 +204,18 @@
           </button>
           <input type="range" id="popupVolume" class="volume-slider-sm" min="0" max="100" value="100" title="Volume">
         </div>
+        <div class="player-speed">
+          <select id="quickPlaybackSpeed" title="Playback speed" aria-label="Playback speed">
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="0.75">0.75x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2.0x</option>
+            <option value="3">3.0x</option>
+          </select>
+        </div>
       </div>
     </div>
 
@@ -252,7 +262,7 @@
         </div>
       </div>
       <div class="setting-row">
-        <span class="setting-label">Speed</span>
+        <span class="setting-label">Default Speed</span>
         <div class="speed-selector">
           <select id="playbackSpeed" title="Playback Speed">
             <option value="0.25">0.25x</option>

@@ -69,6 +69,10 @@ body {
   transition: width 0.2s ease;
 }
 
+body.light-mode {
+  color-scheme: light;
+}
+
 body.expanded {
   width: 620px;
 }
@@ -638,6 +642,7 @@ body.expanded {
 .player-bottom {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
 }
 
@@ -646,6 +651,29 @@ body.expanded {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+.player-speed select {
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 9px;
+  font-weight: 600;
+  padding: 4px 20px 4px 8px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  outline: none;
+  background-image: url("data:image/svg+xml,%3Csvg width='8' height='5' viewBox='0 0 8 5' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L4 4L7 1' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 7px center;
+}
+
+.player-speed select:hover,
+.player-speed select:focus {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
 }
 
 .volume-icon-sm {

@@ -10,6 +10,7 @@ let previousVolume = 100;
 let isRestricted = false;
 const API_BASE = 'http://127.0.0.1:8000';
 const API_AUTH_TOKEN = 'savezone-local-2026';
+const QUICK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2', '3'];
 
 // ── Helpers ──────────────────────────────────────────────
 
@@ -311,6 +312,13 @@ function updateUI() {
   }
 }
 
+function setQuickPlaybackSpeedUI(speed) {
+  const quickSpeed = document.getElementById('quickPlaybackSpeed');
+  if (!quickSpeed) return;
+  const nextValue = QUICK_SPEED_OPTIONS.includes(String(speed)) ? String(speed) : '1';
+  quickSpeed.value = nextValue;
+}
+
 // ── DOM Ready ────────────────────────────────────────────
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -327,7 +335,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Restore saved preference
   chrome.storage.local.get('yt_theme', (result) => {
-    applyTheme(result.yt_theme === 'light');
+    applyTheme(result.yt_theme !== 'dark');
   });
 
 
@@ -347,6 +355,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const masterToggle = document.getElementById('masterToggle');
   const audioQuality = document.getElementById('audioQuality');
   const playbackSpeed = document.getElementById('playbackSpeed');
+  const quickPlaybackSpeed = document.getElementById('quickPlaybackSpeed');
   const resetStatsBtn = document.getElementById('resetStatsBtn');
   const statsBtn = document.getElementById('statsBtn');
   const statsPanel = document.getElementById('statsPanel');
@@ -396,6 +405,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (result.preferredSpeed) {
         if (playbackSpeed) playbackSpeed.value = result.preferredSpeed;
       }
+      setQuickPlaybackSpeedUI(result.preferredSpeed || '1');
 
       if (result.overlayStyle && overlayStyle) {
         overlayStyle.value = result.overlayStyle;
@@ -437,6 +447,11 @@ document.addEventListener('DOMContentLoaded', () => {
   playbackSpeed?.addEventListener('change', () => {
     const val = playbackSpeed.value;
     chrome.storage.local.set({ preferredSpeed: val });
+  });
+
+  quickPlaybackSpeed?.addEventListener('change', () => {
+    const val = quickPlaybackSpeed.value;
+    setQuickPlaybackSpeedUI(val);
     sendToActiveTab({ type: 'SET_SPEED', speed: parseFloat(val) });
   });
 
@@ -726,6 +741,9 @@ document.addEventListener('DOMContentLoaded', () => {
       isPlaying = message.isPlaying;
       updateUI();
     }
+    else if (message.type === 'PLAYBACK_SPEED_CHANGED') {
+      setQuickPlaybackSpeedUI(message.speed);
+    }
     else if (message.type === 'STATS_UPDATED') {
       usageHistory = message.history || {};
       calculateFilteredStats(getRefBitrate());
@@ -778,6 +796,7 @@ document.addEventListener('DOMContentLoaded', () => {
           currentAudioInfo = response.audioUrl ? response : null;
           if (currentAudioInfo && !currentAudioInfo.formats) currentAudioInfo.formats = [];
           isPlaying = response.isPlaying;
+          setQuickPlaybackSpeedUI(response.currentSpeed || response.preferredSpeed || '1');
 
           // SYNC MASTER TOGGLE WITH TAB'S STATE
           if (response.isEnabled !== undefined) {
@@ -800,6 +819,7 @@ document.addEventListener('DOMContentLoaded', () => {
       currentAudioInfo = response.audioUrl ? response : null;
       if (currentAudioInfo && !currentAudioInfo.formats) currentAudioInfo.formats = [];
       isPlaying = response.isPlaying;
+      setQuickPlaybackSpeedUI(response.currentSpeed || '1');
       usageHistory = response.history || {};
       calculateFilteredStats(getRefBitrate());
       updateUI();

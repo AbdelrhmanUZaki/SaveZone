@@ -30,6 +30,7 @@
   let pendingNavigationRetry = null;
   let streamRequestController = null;
   let lastUserFacingError = null;
+  const PLAYBACK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2', '3'];
 
   function handleStateChange(enabled) {
     console.log('[CONTENT] Applying state change:', enabled);
@@ -200,6 +201,26 @@
   function setMiniplayerTranslate(xPos, yPos, element) {
     if (!element) return;
     element.style.transform = `translate3d(${xPos}px, ${yPos}px, 0)`;
+  }
+
+  function syncPlaybackSpeedControls() {
+    const speedSelect = document.getElementById('yt-speed');
+    if (speedSelect) {
+      speedSelect.value = String(playbackSpeed);
+    }
+  }
+
+  function applyPlaybackSpeed(speed, shouldBroadcast = true) {
+    const parsedSpeed = Number(speed);
+    if (!Number.isFinite(parsedSpeed) || parsedSpeed <= 0) return;
+    playbackSpeed = parsedSpeed;
+    if (audioElement) {
+      audioElement.playbackRate = playbackSpeed;
+    }
+    syncPlaybackSpeedControls();
+    if (shouldBroadcast) {
+      safeSend({ type: 'PLAYBACK_SPEED_CHANGED', speed: playbackSpeed });
+    }
   }
 
   // ── Focus Mode (CSS-only hide distractions) ────────────
@@ -1740,6 +1761,34 @@
 
         .ytap-download { display: none; } /* Moved to native bar */
 
+        .ytap-speed {
+          margin-left: auto;
+          flex-shrink: 0;
+        }
+
+        .ytap-speed select {
+          -webkit-appearance: none;
+          appearance: none;
+          background: var(--ytap-bg-elevated);
+          border: 1px solid var(--ytap-border);
+          color: var(--ytap-text-secondary);
+          font-size: 10px;
+          font-weight: 600;
+          padding: 4px 20px 4px 8px;
+          border-radius: 9999px;
+          outline: none;
+          cursor: pointer;
+          background-image: url("data:image/svg+xml,%3Csvg width='8' height='5' viewBox='0 0 8 5' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L4 4L7 1' stroke='%2364758B' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+          background-repeat: no-repeat;
+          background-position: right 7px center;
+        }
+
+        .ytap-speed select:hover,
+        .ytap-speed select:focus {
+          border-color: var(--ytap-accent);
+          color: var(--ytap-text);
+        }
+
         /* ── Light mode overrides ── */
         .yt-audio-player.light-mode {
           --ytap-bg: #FFFFFF;
@@ -1760,8 +1809,16 @@
           background: rgba(0,0,0,0.06);
           color: var(--ytap-text);
         }
+
+        .yt-audio-player.light-mode .ytap-hide:hover {
+          background: rgba(0,0,0,0.06);
+        }
+
+        .yt-audio-player.light-mode .ytap-volume input[type="range"] {
+          background: linear-gradient(to right, var(--ytap-accent) var(--vol-pct), rgba(15,23,42,0.08) var(--vol-pct));
+        }
       </style>
-        <div class="yt-audio-player">
+        <div class="yt-audio-player light-mode">
         <!-- Track info -->
         <div class="ytap-track-header">
           <div class="ytap-track-details">
@@ -1825,6 +1882,11 @@
             </button>
             <input type="range" min="0" max="100" value="100" id="yt-volume" aria-label="Volume">
           </div>
+          <div class="ytap-speed">
+            <select id="yt-speed" aria-label="Playback speed">
+              ${PLAYBACK_SPEED_OPTIONS.map((speed) => `<option value="${speed}"${speed === '1' ? ' selected' : ''}>${speed}x</option>`).join('')}
+            </select>
+          </div>
         </div>
       </div>
     `;
@@ -1842,7 +1904,7 @@
       chrome.storage.local.get('yt_theme', (result) => {
         if (!chrome.runtime?.id) return;
         const player = playerContainer.querySelector('.yt-audio-player');
-        if (player) player.classList.toggle('light-mode', result.yt_theme === 'light');
+        if (player) player.classList.toggle('light-mode', result.yt_theme !== 'dark');
       });
     }
 
@@ -1865,6 +1927,7 @@
     if (typeof window._updateMiniplayerToggle === 'function') {
       window._updateMiniplayerToggle(isEnabled);
     }
+    syncPlaybackSpeedControls();
     
     return playerContainer;
   }
@@ -1886,6 +1949,7 @@
     const rewindBtn = document.getElementById('yt-rewind');
     const forwardBtn = document.getElementById('yt-forward');
     const muteBtn = document.getElementById('yt-mute');
+    const speedSelect = document.getElementById('yt-speed');
     const volumeOnIcon = document.querySelector('.ytap-volume-on-icon');
     const volumeOffIcon = document.querySelector('.ytap-volume-off-icon');
     let prevVolume = 100;
@@ -1910,6 +1974,11 @@
     }
 
     if (playBtn) playBtn.addEventListener('click', togglePlayback);
+    if (speedSelect) {
+      speedSelect.addEventListener('change', () => {
+        applyPlaybackSpeed(speedSelect.value);
+      });
+    }
 
     // ── Drag Logic ──
     const header = playerContainer.querySelector('.ytap-track-header');
@@ -2150,7 +2219,7 @@
       // Wire all events first, THEN load src (so no events are missed)
       audioElement.addEventListener('play', () => {
         lastHeartbeatTime = audioElement.currentTime;
-        audioElement.playbackRate = playbackSpeed;
+        applyPlaybackSpeed(playbackSpeed, false);
         updatePlayIcon(true);
         safeSend({ type: 'TOGGLE_PLAY', isPlaying: true });
 
@@ -2558,10 +2627,7 @@
       sendResponse({ success: true });
       return true;
     } else if (message.type === 'SET_SPEED') {
-      playbackSpeed = message.speed;
-      if (audioElement) {
-        audioElement.playbackRate = playbackSpeed;
-      }
+      applyPlaybackSpeed(message.speed);
       sendResponse({ success: true });
       return true;
     } else if (message.type === 'SET_RTL_ENABLED') {
@@ -2655,7 +2721,8 @@
         currentFormatId: currentAudioInfo?.currentFormatId || null,
         videoId: currentVideoId,
         isLoading: isLoading,
-        isEnabled: isEnabled
+        isEnabled: isEnabled,
+        currentSpeed: playbackSpeed
       };
       console.log('Sending status response to popup:', response);
       sendResponse(response);
@@ -2691,7 +2758,7 @@
     chrome.storage.onChanged.addListener((changes) => {
       if (!chrome.runtime?.id) return;
       if (changes.yt_theme) {
-        const isLight = changes.yt_theme.newValue === 'light';
+        const isLight = changes.yt_theme.newValue !== 'dark';
         const player = document.querySelector('.yt-audio-player');
         if (player) player.classList.toggle('light-mode', isLight);
       }
