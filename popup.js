@@ -11,13 +11,63 @@ let isRestricted = false;
 const API_BASE = 'http://127.0.0.1:8000';
 const API_AUTH_TOKEN = 'savezone-local-2026';
 const QUICK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2', '3'];
+const ENGINE_OFFLINE_TOAST_COOLDOWN_MS = 8000;
+let lastEngineOfflineToastAt = 0;
 
 // ── Helpers ──────────────────────────────────────────────
 
 function apiFetch(path, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('X-SaveZone-Auth', API_AUTH_TOKEN);
-  return fetch(`${API_BASE}${path}`, { ...options, headers });
+  return fetch(`${API_BASE}${path}`, { ...options, headers })
+    .then((response) => {
+      setEngineConnectivity(true);
+      return response;
+    })
+    .catch((error) => {
+      if (isEngineUnreachableError(error)) {
+        setEngineConnectivity(false, { notify: true });
+      }
+      throw error;
+    });
+}
+
+function isEngineUnreachableError(error) {
+  if (!error || error.name === 'AbortError') return false;
+  if (error instanceof TypeError) return true;
+  const msg = String(error.message || '').toLowerCase();
+  return msg.includes('failed to fetch') || msg.includes('networkerror');
+}
+
+function setEngineConnectivity(isOnline, options = {}) {
+  const notify = options.notify === true;
+  const statusEl = document.getElementById('headerStatus');
+  const statusText = statusEl?.querySelector('.status-text');
+  const setupBtn = document.getElementById('setupGuideBtn');
+  const manualAlert = document.getElementById('manualAlert');
+
+  if (isOnline) {
+    if (statusEl) statusEl.style.display = 'none';
+    if (setupBtn) setupBtn.style.display = 'none';
+    return;
+  }
+
+  if (statusEl && statusText) {
+    statusEl.style.display = 'flex';
+    statusEl.className = 'header-status disconnected';
+    statusText.textContent = 'Engine offline';
+  }
+
+  if (manualAlert) manualAlert.style.display = 'none';
+  if (setupBtn) setupBtn.style.display = 'flex';
+
+  if (notify) {
+    const now = Date.now();
+    if (now - lastEngineOfflineToastAt > ENGINE_OFFLINE_TOAST_COOLDOWN_MS) {
+      showToast('Local engine is offline. Start it, then try again.', 'error', 4500);
+      lastEngineOfflineToastAt = now;
+    }
+  }
 }
 
 function escapeHTML(str) {
@@ -81,7 +131,8 @@ function showToast(message, type = 'success', duration = 3000) {
   if (!container) return;
   
   const toast = document.createElement('div');
-  toast.className = `toast ${type === 'success' ? 'toast-success' : ''}`;
+  const typeClass = type === 'success' ? 'toast-success' : (type === 'error' ? 'toast-error' : '');
+  toast.className = `toast ${typeClass}`.trim();
   toast.textContent = message;
   container.appendChild(toast);
 
@@ -93,48 +144,6 @@ function showToast(message, type = 'success', duration = 3000) {
     toast.classList.remove('show');
     setTimeout(() => toast.remove(), 400);
   }, duration);
-}
-
-// ── Engine Status ────────────────────────────────────────
-
-async function checkEngineStatus() {
-  const statusEl = document.getElementById('headerStatus');
-  const statusText = statusEl?.querySelector('.status-text');
-  if (!statusEl || !statusText) return;
-
-  try {
-    const response = await apiFetch('/ping');
-    if (response.ok) {
-      const data = await response.json();
-      statusEl.style.display = 'none';
-
-      const manualAlert = document.getElementById('manualAlert');
-      if (manualAlert) {
-        const isManual = (data.mode === 'manual');
-        manualAlert.style.display = isManual ? 'flex' : 'none';
-
-        const setupGuide = document.getElementById('setupGuide');
-        if (isManual && setupGuide && setupGuide.dataset.seen !== 'true') {
-          setupGuide.style.display = 'block';
-        }
-      }
-
-      const setupBtn = document.getElementById('setupGuideBtn');
-      if (setupBtn) setupBtn.style.display = 'none';
-    } else {
-      throw new Error();
-    }
-  } catch (e) {
-    statusEl.style.display = 'flex';
-    statusEl.className = 'header-status disconnected';
-    statusText.textContent = 'Engine offline';
-
-    const manualAlert = document.getElementById('manualAlert');
-    if (manualAlert) manualAlert.style.display = 'none';
-
-    const setupBtn = document.getElementById('setupGuideBtn');
-    if (setupBtn) setupBtn.style.display = 'flex';
-  }
 }
 
 // ── Stats ────────────────────────────────────────────────
@@ -958,6 +967,25 @@ document.addEventListener('DOMContentLoaded', () => {
   const downloadLoading = document.getElementById('downloadLoading');
   const downloadError = document.getElementById('downloadError');
   const downloadFormats = document.getElementById('downloadFormats');
+  let downloadsPollTimer = null;
+
+  function stopDownloadsPolling() {
+    if (downloadsPollTimer) {
+      clearTimeout(downloadsPollTimer);
+      downloadsPollTimer = null;
+    }
+  }
+
+  function scheduleDownloadsPolling(delay = 1200) {
+    stopDownloadsPolling();
+    downloadsPollTimer = setTimeout(() => {
+      updateActiveDownloads();
+    }, delay);
+  }
+
+  function isDownloadPanelOpen() {
+    return !!downloadPanel && downloadPanel.style.display === 'block';
+  }
 
   if (downloadBtn && downloadPanel) {
     downloadBtn.addEventListener('click', async () => {
@@ -972,6 +1000,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (!isVisible) {
         await fetchAndRenderFormats();
+        updateActiveDownloads();
+      } else {
+        stopDownloadsPolling();
       }
     });
     
@@ -981,6 +1012,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (closeDownloadBtn && downloadPanel) {
     closeDownloadBtn.addEventListener('click', () => {
       downloadPanel.style.display = 'none';
+      stopDownloadsPolling();
       document.body.classList.remove('expanded');
       dlCurrentTab = 'basic';
       dlTabBasic?.classList.add('active');
@@ -1280,14 +1312,24 @@ document.addEventListener('DOMContentLoaded', () => {
           filename: filename,
           filesize: currentSize || f.filesize
         }, (response) => {
-          if (response && response.status === 'already_exists') {
+          if (!response || response.success === false) {
+            if (response?.engineOffline) {
+              setEngineConnectivity(false, { notify: true });
+            } else {
+              showToast('Could not start download. Please try again.', 'error', 4000);
+            }
+            return;
+          }
+
+          if (response.status === 'already_exists') {
             alert('✅ Already downloaded!');
-          } else if (response && response.renamed_old) {
+          } else if (response.renamed_old) {
             alert('⚠️ File already exists. Previous file was renamed (e.g., _old1) and new download started.');
           } else {
             btn.innerHTML = '✓';
             btn.style.background = 'var(--accent-success)';
             showToast('Download started. Track progress below.');
+            updateActiveDownloads();
             
             // UX Enhancement: Scroll to progress bar
             const activeSection = document.getElementById('activeDownloads');
@@ -1356,9 +1398,19 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   async function updateActiveDownloads() {
+    if (!isDownloadPanelOpen()) {
+      stopDownloadsPolling();
+      return;
+    }
+
     try {
       const response = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_DOWNLOADS' });
       const downloads = response?.downloads || [];
+      if (response?.engineOffline) {
+        setEngineConnectivity(false, { notify: false });
+      } else if (response) {
+        setEngineConnectivity(true);
+      }
 
       const activeList = downloads.filter(d => d.state === 'in_progress' || d.state === 'paused');
       const historyList = downloads.filter(d => ['finished', 'cancelled', 'error', 'already_exists'].includes(d.state));
@@ -1433,9 +1485,11 @@ ${isComplete && d.path ? `
       if (activeList.length > 0) {
         activeDownloadsSection.style.display = 'block';
         activeDownloadsList.innerHTML = buildActiveHtml(activeList);
+        scheduleDownloadsPolling();
       } else {
         activeDownloadsSection.style.display = 'none';
         activeDownloadsList.innerHTML = '';
+        stopDownloadsPolling();
       }
 
       if (historyList.length > 0) {
@@ -1452,19 +1506,31 @@ ${isComplete && d.path ? `
         container.querySelectorAll('.dl-pause-btn').forEach(btn => {
           btn.addEventListener('click', (e) => {
             const id = e.currentTarget.getAttribute('data-id');
-            if (id) apiFetch(`/downloads/${id}/pause`).catch(() => { });
+            if (id) {
+              apiFetch(`/downloads/${id}/pause`)
+                .then(() => updateActiveDownloads())
+                .catch(() => { });
+            }
           });
         });
         container.querySelectorAll('.dl-resume-btn').forEach(btn => {
           btn.addEventListener('click', (e) => {
             const id = e.currentTarget.getAttribute('data-id');
-            if (id) apiFetch(`/downloads/${id}/resume`).catch(() => { });
+            if (id) {
+              apiFetch(`/downloads/${id}/resume`)
+                .then(() => updateActiveDownloads())
+                .catch(() => { });
+            }
           });
         });
         container.querySelectorAll('.dl-cancel-btn').forEach(btn => {
           btn.addEventListener('click', (e) => {
             const id = e.currentTarget.getAttribute('data-id');
-            if (id) apiFetch(`/downloads/${id}/cancel`).catch(() => { });
+            if (id) {
+              apiFetch(`/downloads/${id}/cancel`)
+                .then(() => updateActiveDownloads())
+                .catch(() => { });
+            }
           });
         });
 
@@ -1482,13 +1548,12 @@ ${isComplete && d.path ? `
       });
 
     } catch (e) {
+      setEngineConnectivity(false, { notify: false });
       activeDownloadsSection.style.display = 'none';
       if (completedDownloadsSection) completedDownloadsSection.style.display = 'none';
+      stopDownloadsPolling();
     }
   }
-
-  // Poll for active downloads
-  setInterval(updateActiveDownloads, 1000);
 
   let advSortColumn = 'quality';
   let advSortDirection = 'desc';
@@ -1670,13 +1735,23 @@ ${isComplete && d.path ? `
           title: `${label}.${ext}`,
           filename: filename
         }, (response) => {
-          if (response && response.status === 'already_exists') {
+          if (!response || response.success === false) {
+            if (response?.engineOffline) {
+              setEngineConnectivity(false, { notify: true });
+            } else {
+              showToast('Could not start download. Please try again.', 'error', 4000);
+            }
+            return;
+          }
+
+          if (response.status === 'already_exists') {
             alert('✅ Already downloaded!');
-          } else if (response && response.renamed_old) {
+          } else if (response.renamed_old) {
             alert('⚠️ File already exists. Previous file was renamed (e.g., _old1) and new download started.');
           } else {
             btn.textContent = '✓';
             btn.style.background = 'var(--accent-success)';
+            updateActiveDownloads();
           }
         });
       });
@@ -1764,10 +1839,6 @@ ${isComplete && d.path ? `
       renderAdvancedTable(window._dlFullData);
     });
   }
-
-  // Initial Status Check
-  checkEngineStatus();
-  setInterval(checkEngineStatus, 3000);
 
   // Auto-open download panel if triggered from miniplayer
   chrome.storage.local.get('openDownloadPanel', (result) => {
