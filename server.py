@@ -34,6 +34,7 @@ app.add_middleware(
 
 ACTIVE_DOWNLOADS: dict[str, dict] = {}
 _downloads_lock = threading.Lock()
+TERMINAL_DOWNLOAD_STATES = {"finished", "cancelled", "error", "already_exists"}
 
 
 def require_auth(x_savezone_auth: str | None) -> None:
@@ -253,7 +254,7 @@ async def get_downloads_status(x_savezone_auth: str | None = Header(default=None
         historical_keys = []
 
         for dl_id, download in list(ACTIVE_DOWNLOADS.items()):
-            if download.get("state") in ["finished", "cancelled", "error", "already_exists"]:
+            if download.get("state") in TERMINAL_DOWNLOAD_STATES:
                 historical_keys.append((dl_id, download.get("completedTime", 0)))
             active_list.append(download.copy())
 
@@ -273,9 +274,23 @@ async def clear_download_history(x_savezone_auth: str | None = Header(default=No
 
     with _downloads_lock:
         for dl_id, download in list(ACTIVE_DOWNLOADS.items()):
-            if download.get("state") in ["finished", "cancelled", "error", "already_exists"]:
+            if download.get("state") in TERMINAL_DOWNLOAD_STATES:
                 del ACTIVE_DOWNLOADS[dl_id]
     return {"status": "success"}
+
+
+@app.on_event("shutdown")
+def shutdown_active_downloads() -> None:
+    # Mark in-flight downloads as cancelled so workers can stop promptly.
+    with _downloads_lock:
+        now = time.time()
+        for download in ACTIVE_DOWNLOADS.values():
+            if download.get("state") in TERMINAL_DOWNLOAD_STATES:
+                continue
+            download["action"] = "cancelled"
+            download["state"] = "cancelled"
+            download["completedTime"] = now
+            download["speed"] = "Stopped"
 
 
 @app.get("/reveal")
@@ -544,7 +559,7 @@ async def start_download(
                         except OSError:
                             pass
 
-    threading.Thread(target=download_task).start()
+    threading.Thread(target=download_task, daemon=True).start()
     return {"status": "downloading", "download_id": dl_id, "renamed_old": renamed_old}
 
 
