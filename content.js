@@ -558,6 +558,106 @@
     return host;
   }
 
+  let nativeButtonsStyleInjected = false;
+  function ensureNativeButtonsStyles() {
+    if (nativeButtonsStyleInjected) return;
+    nativeButtonsStyleInjected = true;
+
+    if (document.getElementById('ytap-native-buttons-style')) return;
+
+    const style = document.createElement('style');
+    style.id = 'ytap-native-buttons-style';
+    style.textContent = `
+      .ytap-native-wrapper {
+        display: inline-flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        padding: 4px 6px !important;
+        margin: 0 !important;
+        border-radius: 12px !important;
+        pointer-events: auto !important;
+        position: relative !important;
+        z-index: 9999 !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+
+        /* Subtle "pill" treatment for discoverability. */
+        background: rgba(0, 0, 0, 0.35) !important;
+        border: 1px solid rgba(255, 255, 255, 0.14) !important;
+        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 10px 24px rgba(0, 0, 0, 0.20) !important;
+        backdrop-filter: blur(10px) !important;
+        -webkit-backdrop-filter: blur(10px) !important;
+      }
+
+      html:not([dark]) .ytap-native-wrapper {
+        background: rgba(255, 255, 255, 0.72) !important;
+        border: 1px solid rgba(0, 0, 0, 0.10) !important;
+        box-shadow: 0 1px 0 rgba(255, 255, 255, 0.85) inset, 0 10px 24px rgba(0, 0, 0, 0.08) !important;
+      }
+
+      .ytap-native-wrapper .ytap-native-toggle-btn,
+      .ytap-native-wrapper .ytap-native-download-btn {
+        width: 36px !important;
+        height: 36px !important;
+        border-radius: 10px !important;
+        display: grid !important;
+        place-items: center !important;
+        background: transparent !important;
+        border: 1px solid transparent !important;
+        cursor: pointer !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        color: var(--yt-spec-text-primary, #fff) !important;
+        transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease !important;
+      }
+
+      .ytap-native-wrapper .ytap-native-toggle-btn:hover,
+      .ytap-native-wrapper .ytap-native-download-btn:hover {
+        background: rgba(255, 255, 255, 0.10) !important;
+        border-color: rgba(255, 255, 255, 0.10) !important;
+      }
+
+      html:not([dark]) .ytap-native-wrapper .ytap-native-toggle-btn:hover,
+      html:not([dark]) .ytap-native-wrapper .ytap-native-download-btn:hover {
+        background: rgba(0, 0, 0, 0.06) !important;
+        border-color: rgba(0, 0, 0, 0.08) !important;
+      }
+
+      .ytap-native-wrapper .ytap-native-toggle-btn:active,
+      .ytap-native-wrapper .ytap-native-download-btn:active {
+        transform: translateY(1px) scale(0.98) !important;
+      }
+
+      .ytap-native-wrapper .ytap-native-toggle-btn:focus-visible,
+      .ytap-native-wrapper .ytap-native-download-btn:focus-visible {
+        outline: 2px solid rgba(0, 145, 255, 0.75) !important;
+        outline-offset: 2px !important;
+      }
+
+      /* Slight "on" affordance without turning it into a badge. */
+      .ytap-native-wrapper .ytap-native-toggle-btn[data-enabled="true"] {
+        background: rgba(24, 184, 113, 0.14) !important;
+        border-color: rgba(24, 184, 113, 0.28) !important;
+        box-shadow: 0 0 0 1px rgba(24, 184, 113, 0.08) inset !important;
+      }
+
+      html:not([dark]) .ytap-native-wrapper .ytap-native-toggle-btn[data-enabled="true"] {
+        background: rgba(24, 184, 113, 0.10) !important;
+      }
+
+      .ytap-spin {
+        animation: ytap-spin 0.9s linear infinite;
+        transform-origin: center;
+      }
+
+      @keyframes ytap-spin {
+        to { transform: rotate(360deg); }
+      }
+    `;
+
+    (document.head || document.documentElement).appendChild(style);
+  }
+
   function findNativeButtonMount() {
     if (window.location.pathname === '/watch') {
       const { container, selector } = findStableNativeButtonContainer();
@@ -671,6 +771,7 @@
 
     // Only inject buttons on video pages
     if (!isVideoPage()) return;
+    ensureNativeButtonsStyles();
     syncNativeButtonState();
     
     const existingWrappers = Array.from(document.querySelectorAll('.ytap-native-wrapper'));
@@ -735,47 +836,21 @@
       return;
     }
     
-    // Create wrapper - simple flex container matching YouTube's style
+    // Create wrapper (CSS handles visuals; JS only ensures we mount correctly)
     const wrapper = document.createElement('div');
     wrapper.className = 'ytap-native-wrapper';
-    wrapper.style.cssText = `
-      display: inline-flex !important;
-      align-items: center !important;
-      gap: 8px !important;
-      margin: 0 !important;
-      visibility: visible !important;
-      opacity: 1 !important;
-      pointer-events: auto !important;
-      position: relative !important;
-      z-index: 9999 !important;
-    `;
-
-    // Shared button styles - minimal, YouTube-like
-    const btnStyle = `
-      width: 36px !important;
-      height: 36px !important;
-      border-radius: 9px !important;
-      display: flex !important;
-      align-items: center !important;
-      justify-content: center !important;
-      background: transparent !important;
-      border: none !important;
-      cursor: pointer !important;
-      visibility: visible !important;
-      opacity: 1 !important;
-      transition: background 0.2s ease, transform 0.1s ease !important;
-    `;
 
     // 1. Toggle Button - minimal icon
     const toggleBtn = document.createElement('button');
     toggleBtn.className = 'ytap-native-toggle-btn';
     toggleBtn.id = 'ytap-native-toggle';
-    toggleBtn.style.cssText = btnStyle + `
-      color: var(--yt-spec-text-primary, #fff) !important;
-    `;
+    toggleBtn.type = 'button';
+    toggleBtn.setAttribute('aria-label', 'Toggle SaveZone Audio Mode');
     toggleBtn.title = 'Toggle SaveZone Audio Mode';
     
     const updateToggleIcon = (enabled) => {
+      toggleBtn.dataset.enabled = enabled ? 'true' : 'false';
+      toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
       toggleBtn.innerHTML = isLoading ? `
         <svg class="ytap-spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
@@ -788,7 +863,7 @@
 	          }
 	        </svg>
 	      `;
-	    };
+		    };
 
     updateToggleIcon(isEnabled);
     toggleBtn.addEventListener('click', (e) => {
@@ -799,20 +874,13 @@
       handleStateChange(newState);
       safeSend({ type: 'STATE_CHANGED', enabled: newState });
     });
-    toggleBtn.addEventListener('mouseenter', () => {
-      toggleBtn.style.background = 'rgba(255,255,255,0.1) !important';
-    });
-    toggleBtn.addEventListener('mouseleave', () => {
-      toggleBtn.style.background = 'transparent !important';
-    });
 
     // 2. Download Button - minimal icon
     const downloadBtn = document.createElement('button');
     downloadBtn.className = 'ytap-native-download-btn';
     downloadBtn.id = 'ytap-native-download';
-    downloadBtn.style.cssText = btnStyle + `
-      color: var(--yt-spec-text-primary, #fff) !important;
-    `;
+    downloadBtn.type = 'button';
+    downloadBtn.setAttribute('aria-label', 'Download via SaveZone');
     downloadBtn.title = 'Download via SaveZone';
     downloadBtn.innerHTML = `
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
