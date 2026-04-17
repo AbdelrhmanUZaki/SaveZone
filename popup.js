@@ -385,6 +385,19 @@ document.addEventListener('DOMContentLoaded', () => {
   const volumeOnIcon = document.querySelector('.volume-on-icon');
   const volumeOffIcon = document.querySelector('.volume-off-icon');
   const overlayStyle = document.getElementById('overlayStyle');
+  let hasAuthoritativePopupVolume = false;
+
+  const applyPopupVolumeState = (rawVolume) => {
+    const vol = Math.max(0, Math.min(100, Math.round(Number(rawVolume) || 0)));
+    if (popupVolume) {
+      popupVolume.value = vol;
+      popupVolume.style.setProperty('--vol-percent', vol + '%');
+    }
+    previousVolume = vol;
+    isMuted = vol === 0;
+    if (volumeOnIcon) volumeOnIcon.style.display = isMuted ? 'none' : 'block';
+    if (volumeOffIcon) volumeOffIcon.style.display = isMuted ? 'block' : 'none';
+  };
 
   // Load saved state
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -419,16 +432,8 @@ document.addEventListener('DOMContentLoaded', () => {
         overlayStyle.value = result.overlayStyle;
       }
 
-      if (result.userVolume !== undefined) {
-        const vol = result.userVolume;
-        if (popupVolume) popupVolume.value = vol;
-        popupVolume?.style.setProperty('--vol-percent', vol + '%');
-        previousVolume = vol;
-        if (vol === 0) {
-          isMuted = true;
-          if (volumeOnIcon) volumeOnIcon.style.display = 'none';
-          if (volumeOffIcon) volumeOffIcon.style.display = 'block';
-        }
+      if (result.userVolume !== undefined && !hasAuthoritativePopupVolume) {
+        applyPopupVolumeState(result.userVolume);
       }
 
       const toggleInput = masterToggle.querySelector('input');
@@ -773,15 +778,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     else if (message.type === 'VOLUME_SYNCED_FROM_YT') {
       const vol = message.volume;
-      if (popupVolume) {
-        popupVolume.value = vol;
-        popupVolume.style.setProperty('--vol-percent', vol + '%');
-      }
-      previousVolume = vol;
-      isMuted = vol === 0;
+      hasAuthoritativePopupVolume = true;
+      applyPopupVolumeState(vol);
       chrome.storage.local.set({ userVolume: vol });
-      if (volumeOnIcon) volumeOnIcon.style.display = isMuted ? 'none' : 'block';
-      if (volumeOffIcon) volumeOffIcon.style.display = isMuted ? 'block' : 'none';
     }
     else if (message.type === 'REQUEST_TOGGLE_FROM_MINIPLAYER') {
       // Toggle the per-tab state (same logic as master toggle click)
@@ -820,6 +819,10 @@ document.addEventListener('DOMContentLoaded', () => {
           if (currentAudioInfo && !currentAudioInfo.formats) currentAudioInfo.formats = [];
           isPlaying = response.isPlaying;
           setQuickPlaybackSpeedUI(response.currentSpeed || response.preferredSpeed || '1');
+          if (Number.isFinite(response.volume)) {
+            hasAuthoritativePopupVolume = true;
+            applyPopupVolumeState(response.volume);
+          }
 
           // SYNC MASTER TOGGLE WITH TAB'S STATE
           if (response.isEnabled !== undefined) {
