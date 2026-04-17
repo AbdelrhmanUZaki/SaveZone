@@ -62,6 +62,34 @@ log_warn()  { log "WARN"  "$@"; }
 log_error() { log "ERROR" "$@"; }
 log_debug() { [[ "${DEBUG:-0}" == "1" ]] && log "DEBUG" "$@"; }
 
+# ── Portable Time Helpers ─────────────────────────────────────────────────────
+
+iso_timestamp() {
+    if [[ -x "$PROJECT_DIR/.venv/bin/python" ]]; then
+        "$PROJECT_DIR/.venv/bin/python" -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat())' 2>/dev/null && return 0
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import datetime; print(datetime.datetime.now(datetime.timezone.utc).astimezone().isoformat())' 2>/dev/null && return 0
+    fi
+    date '+%Y-%m-%dT%H:%M:%S%z'
+}
+
+iso_timestamp_hour_ago() {
+    if [[ -x "$PROJECT_DIR/.venv/bin/python" ]]; then
+        "$PROJECT_DIR/.venv/bin/python" -c 'import datetime; now=datetime.datetime.now(datetime.timezone.utc).astimezone(); print((now-datetime.timedelta(hours=1)).isoformat())' 2>/dev/null && return 0
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 -c 'import datetime; now=datetime.datetime.now(datetime.timezone.utc).astimezone(); print((now-datetime.timedelta(hours=1)).isoformat())' 2>/dev/null && return 0
+    fi
+    if date -v-1H '+%Y-%m-%dT%H:%M:%S%z' >/dev/null 2>&1; then
+        date -v-1H '+%Y-%m-%dT%H:%M:%S%z'
+        return 0
+    fi
+    if date -d '1 hour ago' '+%Y-%m-%dT%H:%M:%S%z' >/dev/null 2>&1; then
+        date -d '1 hour ago' '+%Y-%m-%dT%H:%M:%S%z'
+        return 0
+    fi
+    iso_timestamp
+}
+
 # ── Log Rotation ──────────────────────────────────────────────────────────────
 
 rotate_logs() {
@@ -94,6 +122,23 @@ rotate_logs() {
 
 # ── Process Management ────────────────────────────────────────────────────────
 
+port_in_use() {
+    local port="${1:-8000}"
+    if command -v lsof >/dev/null 2>&1; then
+        lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
+        return $?
+    fi
+    if command -v ss >/dev/null 2>&1; then
+        ss -ltn 2>/dev/null | awk '{print $4}' | grep -E "[:\\.]${port}$" >/dev/null 2>&1
+        return $?
+    fi
+    if command -v netstat >/dev/null 2>&1; then
+        netstat -an 2>/dev/null | grep -E "[\\.:]${port}[[:space:]].*LISTEN" >/dev/null 2>&1
+        return $?
+    fi
+    return 1
+}
+
 cleanup() {
     log_info "Shutdown initiated..."
     SHOULD_RUN=false
@@ -113,6 +158,15 @@ cleanup() {
             kill -KILL "$SERVER_PID" 2>/dev/null
         else
             log_info "Server stopped gracefully"
+        fi
+    elif [[ -f "$PID_FILE" ]]; then
+        local stale_pid
+        stale_pid=$(cat "$PID_FILE" 2>/dev/null)
+        if [[ -n "$stale_pid" ]] && kill -0 "$stale_pid" 2>/dev/null; then
+            log_info "Stopping stale server (PID: $stale_pid)..."
+            kill -TERM "$stale_pid" 2>/dev/null
+            sleep 1
+            kill -KILL "$stale_pid" 2>/dev/null
         fi
     fi
     
@@ -153,6 +207,11 @@ release_lock() {
 cleanup_orphans() {
     log_info "Checking for orphaned uvicorn processes..."
     
+    if ! command -v pgrep >/dev/null 2>&1; then
+        log_info "pgrep not available; skipping orphan cleanup"
+        return 0
+    fi
+
     local orphans=0
     while IFS= read -r pid; do
         if [[ -n "$pid" ]] && (( pid != $$ )); then
@@ -179,18 +238,24 @@ start_server() {
     
     cd "$PROJECT_DIR"
     
-    if [[ -f "$PROJECT_DIR/.venv/bin/uvicorn" ]]; then
-        "$PROJECT_DIR/.venv/bin/uvicorn" server:app \
+    if [[ -x "$PROJECT_DIR/.venv/bin/python" ]]; then
+        "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app \
             --host "$SERVER_HOST" \
             --port "$SERVER_PORT" \
             --access-log \
             >> "$LOG_FILE" 2>&1 &
     else
-        "$UV_BIN" run uvicorn server:app \
-            --host "$SERVER_HOST" \
-            --port "$SERVER_PORT" \
-            --access-log \
-            >> "$LOG_FILE" 2>&1 &
+        if command -v uv >/dev/null 2>&1; then
+            uv run --project "$PROJECT_DIR" uvicorn server:app \
+                --host "$SERVER_HOST" \
+                --port "$SERVER_PORT" \
+                --access-log \
+                >> "$LOG_FILE" 2>&1 &
+        else
+            log_error "No runnable environment found (missing .venv and uv)"
+            echo "Error: Missing runnable environment. Run: uv sync --no-dev"
+            return 1
+        fi
     fi
     
     SERVER_PID=$!
@@ -200,6 +265,8 @@ start_server() {
     
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
         log_error "Failed to start server"
+        SERVER_PID=0
+        rm -f "$PID_FILE"
         return 1
     fi
     
@@ -234,11 +301,40 @@ stop_server() {
 check_health() {
     local response
     local http_code
-    
-    http_code=$(curl -s -o /dev/null -w "%{http_code}" \
-        --connect-timeout "$HEALTH_CHECK_TIMEOUT" \
-        --max-time "$HEALTH_CHECK_TIMEOUT" \
-        "http://${SERVER_HOST}:${SERVER_PORT}/ping" 2>/dev/null || echo "000")
+
+    local url="http://${SERVER_HOST}:${SERVER_PORT}/ping"
+    if command -v curl >/dev/null 2>&1; then
+        http_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            --connect-timeout "$HEALTH_CHECK_TIMEOUT" \
+            --max-time "$HEALTH_CHECK_TIMEOUT" \
+            "$url" 2>/dev/null || echo "000")
+    elif [[ -x "$PROJECT_DIR/.venv/bin/python" ]]; then
+        http_code=$("$PROJECT_DIR/.venv/bin/python" -c 'import sys, urllib.request, urllib.error
+url=sys.argv[1]
+timeout=float(sys.argv[2])
+try:
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        print(getattr(r, "status", 200))
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception:
+    print("000")' "$url" "$HEALTH_CHECK_TIMEOUT" 2>/dev/null || echo "000")
+    elif command -v python3 >/dev/null 2>&1; then
+        http_code=$(python3 -c 'import sys, urllib.request, urllib.error
+url=sys.argv[1]
+timeout=float(sys.argv[2])
+try:
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        print(getattr(r, "status", 200))
+except urllib.error.HTTPError as e:
+    print(e.code)
+except Exception:
+    print("000")' "$url" "$HEALTH_CHECK_TIMEOUT" 2>/dev/null || echo "000")
+    else
+        # If we cannot health check, don't flap/restart.
+        log_warn "Health check skipped (no curl/python3 available)"
+        return 0
+    fi
     
     if [[ "$http_code" == "200" ]]; then
         return 0
@@ -256,10 +352,10 @@ create_alert() {
     
     cat > "$ALERT_FILE" << EOF
 {
-    "timestamp": "$(date -Iseconds)",
+    "timestamp": "$(iso_timestamp)",
     "reason": "$reason",
     "restart_count": $restart_count,
-    "hour_started": "$(date -Iseconds -d '1 hour ago')",
+    "hour_started": "$(iso_timestamp_hour_ago)",
     "message": "Engine is experiencing issues. Check engine.log for details."
 }
 EOF
@@ -417,6 +513,12 @@ init() {
     
     acquire_lock
     cleanup_orphans
+
+    if port_in_use "$SERVER_PORT"; then
+        log_error "Port already in use (${SERVER_HOST}:${SERVER_PORT})"
+        echo "Error: Port already in use (${SERVER_HOST}:${SERVER_PORT})"
+        exit 1
+    fi
     
     if ! start_server; then
         log_error "Failed to start server"
@@ -430,6 +532,12 @@ init() {
 # ── Entry Point ────────────────────────────────────────────────────────────────
 
 parse_args "$@"
+
+# When invoked by a service manager (launchd plist sets ENGINE_MODE=service),
+# we must stay in the foreground so the supervisor can track the real process.
+if [[ "${ENGINE_MODE:-}" == "service" ]]; then
+    FOREGROUND_MODE=true
+fi
 init
 
 if $FOREGROUND_MODE; then
@@ -441,8 +549,12 @@ else
         main_loop
         release_lock
     ) &
-    
-    disown
-    echo "Engine started in background (PID: $$, wrapper PID: $SERVER_PID)"
+
+    wrapper_pid=$!
+    # Keep the lock file pointing at the actual long-lived wrapper PID (not the parent that exits).
+    echo "$wrapper_pid" > "$LOCK_FILE" 2>/dev/null || true
+
+    disown "$wrapper_pid" 2>/dev/null || disown
+    echo "Engine started in background (wrapper PID: $wrapper_pid, server PID: $SERVER_PID)"
     exit 0
 fi
