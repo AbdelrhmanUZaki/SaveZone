@@ -522,10 +522,9 @@ document.addEventListener('DOMContentLoaded', () => {
     globalInput?.addEventListener('change', () => {
       const isEnabled = globalInput.checked;
       console.log('[POPUP] Toggle extension (GLOBAL):', isEnabled);
+      // Global toggle updates the default for future tabs only.
+      // It should not force-change currently open tabs.
       chrome.storage.local.set({ extensionEnabled: isEnabled });
-      // Tell all tabs to update their global reference? 
-      // Most will pick it up on next load, but we can broadcast if we want.
-      chrome.runtime.sendMessage({ type: 'GLOBAL_STATE_CHANGED', enabled: isEnabled }).catch(() => { });
     });
   }
 
