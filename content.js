@@ -65,6 +65,8 @@
   let navigationRequestToken = 0;
   let pendingNavigationRetry = null;
   let streamRequestController = null;
+  let lastPersistedUserVolume = null;
+  let lastNativeVolumeIntentAt = 0;
 
   function abortActiveStreamRequest() {
     if (activeSession?.requestController) {
@@ -249,6 +251,7 @@
       
       // Restore volume to native YouTube video before turning off
       const savedVol = audioElement ? audioElement.volume : 1;
+      const savedMuted = audioElement ? audioElement.muted : false;
       if (audioElement) {
         audioElement.pause();
         // Do NOT clear src yet, keep it for instant resumption
@@ -262,12 +265,18 @@
       // Unregister this tab from active audio tabs
       safeSend({ type: 'UNREGISTER_AUDIO_TAB' });
       
-      // Restore volume to native video
-      const nativePlayer = document.querySelector('video');
-      if (nativePlayer) {
-        nativePlayer.volume = savedVol;
-        nativePlayer.muted = audioElement ? audioElement.muted : false;
-      }
+      // Restore volume to native video and sync YouTube's own volume UI.
+      // Re-apply shortly after resume because YouTube can overwrite UI state during playVideo().
+      const restoreStartedAt = Date.now();
+      const reapplyNativeVolumeIfNeeded = () => {
+        if (isEnabled) return;
+        if (hasRecentNativeVolumeIntent(restoreStartedAt)) return;
+        if (isNativeVolumeStateSynced(savedVol, savedMuted)) return;
+        setNativePlayerVolumeState(savedVol, savedMuted);
+      };
+      setNativePlayerVolumeState(savedVol, savedMuted);
+      setTimeout(reapplyNativeVolumeIfNeeded, 120);
+      setTimeout(reapplyNativeVolumeIfNeeded, 400);
     }
   }
 
@@ -301,6 +310,14 @@
       /* context invalidated or other synchronous error */ 
       return Promise.resolve(); 
     }
+  }
+
+  function persistUserVolume(volumePercent) {
+    if (!chrome.runtime?.id) return;
+    const normalized = Math.max(0, Math.min(100, Math.round(Number(volumePercent) || 0)));
+    if (lastPersistedUserVolume === normalized) return;
+    lastPersistedUserVolume = normalized;
+    chrome.storage.local.set({ userVolume: normalized });
   }
 
   function apiFetch(path, options = {}) {
@@ -499,12 +516,57 @@
     return { volume, muted };
   }
 
+  function isNativeVolumeStateSynced(volume, muted) {
+    const state = getNativeVolumeState();
+    if (!state) return false;
+    const targetVolume = Math.max(0, Math.min(1, Number(volume) || 0));
+    const targetMuted = Boolean(muted) || targetVolume === 0;
+    return state.muted === targetMuted && Math.abs(state.volume - targetVolume) < 0.02;
+  }
+
+  function hasRecentNativeVolumeIntent(sinceTs) {
+    return lastNativeVolumeIntentAt >= sinceTs;
+  }
+
+  function setNativePlayerVolumeState(volume, muted) {
+    const clampedVolume = Math.max(0, Math.min(1, Number(volume) || 0));
+    const shouldMute = Boolean(muted) || clampedVolume === 0;
+
+    // Apply in MAIN world so YouTube's own volume UI/slider updates reliably.
+    safeSend({
+      type: 'SET_NATIVE_VOLUME_UI',
+      volumePercent: Math.round(clampedVolume * 100),
+      muted: shouldMute
+    });
+
+    // Update YouTube player API first so its visible volume UI stays in sync.
+    const moviePlayer = document.getElementById('movie_player');
+    if (moviePlayer) {
+      if (typeof moviePlayer.setVolume === 'function') {
+        moviePlayer.setVolume(Math.round(clampedVolume * 100));
+      }
+      if (shouldMute && typeof moviePlayer.mute === 'function') {
+        moviePlayer.mute();
+      } else if (!shouldMute && typeof moviePlayer.unMute === 'function') {
+        moviePlayer.unMute();
+      }
+    }
+
+    // Keep raw media element aligned as a fallback for edge cases.
+    const nativePlayer = getPrimaryNativeVideoElement();
+    if (nativePlayer) {
+      nativePlayer.volume = clampedVolume;
+      nativePlayer.muted = shouldMute;
+    }
+  }
+
   function syncVolumeFromNativeVideo(notifyPopup = true) {
     const state = getNativeVolumeState();
     if (!state) return;
 
     const effectiveVolume = state.muted ? 0 : state.volume;
     const volumePercent = Math.round(effectiveVolume * 100);
+    persistUserVolume(volumePercent);
 
     if (audioElement) {
       audioElement.volume = effectiveVolume;
@@ -529,6 +591,33 @@
       });
     }
   }
+
+  function getEffectiveVolumePercent() {
+    if (audioElement) {
+      const vol = audioElement.muted ? 0 : audioElement.volume;
+      return Math.round(Math.max(0, Math.min(1, Number(vol) || 0)) * 100);
+    }
+    const state = getNativeVolumeState();
+    if (!state) return 100;
+    return Math.round((state.muted ? 0 : state.volume) * 100);
+  }
+
+  // Track explicit native-volume intent while audio mode is off, so delayed restores
+  // do not clobber user adjustments made right after disabling audio mode.
+  document.addEventListener('pointerdown', (e) => {
+    if (isEnabled) return;
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (!target.closest('.ytp-mute-button, .ytp-volume-panel, .ytp-volume-slider, .ytp-volume-area')) return;
+    lastNativeVolumeIntentAt = Date.now();
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (isEnabled) return;
+    if (e.key === 'm' || e.key === 'M' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      lastNativeVolumeIntentAt = Date.now();
+    }
+  }, true);
 
   // Listen for YouTube native video volume changes (capture phase)
   // volumechange doesn't bubble, but capture phase still fires on document
@@ -2469,6 +2558,8 @@
     if (typeof window._updateMiniplayerToggle === 'function') {
       window._updateMiniplayerToggle(isEnabled);
     }
+    // Ensure range visual fill (--vol-pct) is initialized to the real current volume.
+    syncVolumeFromNativeVideo(false);
     syncPlaybackSpeedControls();
     
     return playerContainer;
@@ -3199,12 +3290,8 @@
         audioElement.volume = vol;
         audioElement.muted = false;
       }
-      // Sync to native YouTube video
-      const nativePlayer = document.querySelector('video');
-      if (nativePlayer) {
-        nativePlayer.volume = vol;
-        nativePlayer.muted = false;
-      }
+      // Sync to native YouTube video and its visible volume UI.
+      setNativePlayerVolumeState(vol, false);
       // Sync mini player slider so it matches the popup
       const miniVolSlider = document.getElementById('yt-volume');
       if (miniVolSlider) {
@@ -3327,7 +3414,8 @@
         videoId: currentVideoId,
         isLoading: isLoading,
         isEnabled: isEnabled,
-        currentSpeed: playbackSpeed
+        currentSpeed: playbackSpeed,
+        volume: getEffectiveVolumePercent()
       };
       console.log('Sending status response to popup:', response);
       sendResponse(response);

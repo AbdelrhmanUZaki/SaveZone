@@ -420,6 +420,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  else if (message.type === 'SET_NATIVE_VOLUME_UI') {
+    const tabId = sender.tab?.id;
+    if (!tabId) {
+      sendResponse({ success: false });
+      return true;
+    }
+
+    const volumePercent = Math.max(0, Math.min(100, Number(message.volumePercent) || 0));
+    const muted = Boolean(message.muted) || volumePercent === 0;
+
+    chrome.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: (volPct, shouldMute) => {
+        try {
+          const vol = Math.max(0, Math.min(100, Number(volPct) || 0));
+          const mute = Boolean(shouldMute) || vol === 0;
+
+          const player = document.getElementById('movie_player');
+          if (player) {
+            if (typeof player.setVolume === 'function') {
+              player.setVolume(vol);
+            }
+            if (mute) {
+              if (typeof player.mute === 'function') player.mute();
+              if (typeof player.setMuted === 'function') player.setMuted(true);
+            } else {
+              if (typeof player.unMute === 'function') player.unMute();
+              if (typeof player.setMuted === 'function') player.setMuted(false);
+            }
+          }
+
+          const video = document.querySelector('video.html5-main-video') || document.querySelector('video');
+          if (video) {
+            video.volume = vol / 100;
+            video.muted = mute;
+            try {
+              video.dispatchEvent(new Event('volumechange'));
+            } catch (_e) {
+              // no-op
+            }
+          }
+        } catch (e) {
+          console.warn('SET_NATIVE_VOLUME_UI failed:', e);
+        }
+      },
+      args: [volumePercent, muted]
+    }).then(() => sendResponse({ success: true }))
+      .catch(() => sendResponse({ success: false }));
+
+    return true;
+  }
+
   else if (message.type === 'DOWNLOAD_VIDEO') {
     const { videoId, formatId, filename } = message;
     const params = new URLSearchParams();
