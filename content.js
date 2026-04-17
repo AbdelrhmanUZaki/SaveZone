@@ -11,6 +11,9 @@
   let lastKnownAudioTime = 0;
   // Set before calling processCurrentVideo() when we want audio to start at a specific time
   let pendingResumeTime = 0;
+  // Captures the best-known resume time for native fallback during the most recent
+  // same-tab transition attempt (used by "Watch Video Instead" error recovery).
+  let lastTransitionResumeTime = 0;
   // Miniplayer drag position variables
   let xOffset = 0;
   let yOffset = 0;
@@ -25,12 +28,134 @@
   const MAX_RECONNECT_ATTEMPTS = 5;
   const API_BASE = 'http://127.0.0.1:8000';
   const API_AUTH_TOKEN = 'savezone-local-2026';
+  
+  const PLAYBACK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2', '3'];
+
+  const SESSION_STATUS = {
+    DETECTING: 'detecting',
+    LOADING_STREAM: 'loading-stream',
+    LOADING_AUDIO: 'loading-audio',
+    READY: 'ready',
+    PLAYING: 'playing',
+    ERROR: 'error',
+    RELEASED: 'released'
+  };
+
+  const SESSION_STREAM_STATE = {
+    IDLE: 'idle',
+    IN_FLIGHT: 'in-flight',
+    RESOLVED: 'resolved',
+    ABORTED: 'aborted',
+    FAILED: 'failed'
+  };
+
+  const SESSION_TRIGGER = {
+    INITIAL_LOAD: 'initial-load',
+    REFRESH: 'refresh',
+    SIDEBAR: 'sidebar',
+    AUTOPLAY: 'autoplay',
+    HISTORY: 'history',
+    MANUAL_RETRY: 'manual-retry'
+  };
+
+  let activeSession = null;
   let loadingVideoId = null;
+  let lastUserFacingError = null;
+  let audioPlayInitiated = false;
   let navigationRequestToken = 0;
   let pendingNavigationRetry = null;
   let streamRequestController = null;
-  let lastUserFacingError = null;
-  const PLAYBACK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2', '3'];
+
+  function abortActiveStreamRequest() {
+    if (activeSession?.requestController) {
+      activeSession.requestController.abort();
+      activeSession.requestController = null;
+    }
+    streamRequestController = null;
+  }
+
+  function createSession(videoId, trigger = SESSION_TRIGGER.SIDEBAR) {
+    const sessionId = ++navigationRequestToken;
+    activeSession = {
+      sessionId,
+      videoId,
+      trigger,
+      status: SESSION_STATUS.DETECTING,
+      requestedAt: Date.now(),
+      resumeTime: 0,
+      streamRequestState: SESSION_STREAM_STATE.IDLE,
+      reconnectAttempts: 0,
+      startupError: null,
+      requestController: null,
+      uiState: {
+        overlayVisible: false,
+        miniPlayerVisible: false,
+        nativeButtonsVisible: false,
+        boundVideoId: videoId,
+        errorVisible: false
+      }
+    };
+    console.log(`[SaveZone:Session:${sessionId}] Created | videoId=${videoId} | trigger=${trigger}`);
+    return activeSession;
+  }
+
+  function updateSessionStatus(status) {
+    if (!activeSession) return;
+    const prev = activeSession.status;
+    activeSession.status = status;
+    console.log(`[SaveZone:Session:${activeSession.sessionId}] Status: ${prev} -> ${status}`);
+  }
+
+  function setSessionStreamState(state) {
+    if (!activeSession) return;
+    activeSession.streamRequestState = state;
+  }
+
+  function releaseSession(reason = 'superseded') {
+    if (!activeSession) return;
+    const releasedSession = activeSession;
+    console.log(`[SaveZone:Session:${releasedSession.sessionId}] Released | reason=${reason} | status=${releasedSession.status}`);
+    // Abort any pending stream request for this session
+    if (releasedSession.requestController) {
+      releasedSession.requestController.abort();
+      releasedSession.requestController = null;
+    }
+    activeSession = null;
+    return releasedSession;
+  }
+
+  function logSessionError(reason, title, message, hint) {
+    if (!activeSession) return;
+    activeSession.startupError = {
+      reason,
+      title,
+      message,
+      hint,
+      enteredAt: Date.now()
+    };
+    console.log(`[SaveZone:Session:${activeSession.sessionId}] Error | reason=${reason} | title=${title}`);
+  }
+
+  function logRecoveryAction(action) {
+    if (!activeSession) return;
+    console.log(`[SaveZone:Session:${activeSession.sessionId}] Recovery action: ${action}`);
+  }
+
+  function releaseAudioElement(el) {
+    if (!el) return;
+    try {
+      el.pause();
+    } catch (e) {
+      // ignore
+    }
+    try {
+      el.src = '';
+      el.dataset.currentUrl = '';
+      if (typeof el.load === 'function') el.load();
+    } catch (e) {
+      // ignore
+    }
+  }
 
   function handleStateChange(enabled) {
     console.log('[CONTENT] Applying state change:', enabled);
@@ -161,27 +286,36 @@
     }
   }
 
-  function abortActiveStreamRequest() {
-    if (streamRequestController) {
-      streamRequestController.abort();
-      streamRequestController = null;
-    }
-  }
-
   function invalidateNavigationRequest() {
+    releaseSession('navigation-invalidated');
     navigationRequestToken += 1;
-    loadingVideoId = null;
     clearPendingNavigationRetry();
-    abortActiveStreamRequest();
   }
 
-  function isCurrentNavigation(token, videoId) {
+  function isCurrentNavigation(token, videoId, sessionId) {
+    const hasSession = !!activeSession;
+    const sessionMatches = activeSession?.sessionId === sessionId;
+    const tokenMatches = token === navigationRequestToken;
+    const loadingMatches = loadingVideoId === videoId;
+    const currentMatches = getVideoId() === videoId;
+    const result = sessionMatches && tokenMatches && loadingMatches && currentMatches;
+    
+    if (!result) {
+      console.log(`[SaveZone:DEBUG] isCurrentNavigation FALSE: session=${hasSession}/${sessionMatches}, token=${tokenMatches}(${token} vs ${navigationRequestToken}), loading=${loadingMatches}(${loadingVideoId} vs ${videoId}), current=${currentMatches}(${getVideoId()} vs ${videoId})`);
+    }
+    
+    if (!activeSession || activeSession.sessionId !== sessionId) {
+      console.log(`[SaveZone:DEBUG] isCurrentNavigation: no activeSession or session mismatch`);
+      return false;
+    }
     return token === navigationRequestToken && loadingVideoId === videoId && getVideoId() === videoId;
   }
 
   function cleanupNavigationArtifacts() {
     const errorOverlay = document.getElementById('yt-audio-error-overlay');
     if (errorOverlay) errorOverlay.remove();
+    // Any active overlay is session-scoped; remove it when a navigation is superseded.
+    removeAudioOverlay();
   }
 
   function setUserFacingErrorState(error) {
@@ -340,56 +474,226 @@
     }
   }
 
-  function injectNativeButtons(retryCount = 0) {
-    if (!chrome.runtime?.id) return;
+  let pendingButtonRetry = null;
+  let buttonInjectionRequestId = 0;
 
-    // Only inject buttons on video pages
-    if (!isVideoPage()) return;
-    syncNativeButtonState();
-    
-    const existingWrapper = document.querySelector('.ytap-native-wrapper');
-    if (existingWrapper && nativeButtonsInjected) {
-      return;
+  function clearPendingButtonRetry() {
+    if (pendingButtonRetry) {
+      clearTimeout(pendingButtonRetry);
+      pendingButtonRetry = null;
     }
-    
-    // On first load, wait for document to be ready. 
-    // On SPA navigation, it will already be 'complete'.
-    if (document.readyState !== 'complete' && retryCount === 0) {
-      window.addEventListener('load', () => injectNativeButtons(0), { once: true });
-      return;
-    }
-    
-    // Target selectors - inject near video title
+  }
+
+  function getNativeButtonWrapper() {
+    return document.querySelector('.ytap-native-wrapper');
+  }
+
+  function findNativeButtonTarget() {
     const targetSelectors = [
-      'ytd-watch-metadata #title', // Modern YouTube (2024-2025)
+      'ytd-watch-metadata #title',
       '#title.ytd-watch-metadata',
       'ytd-video-primary-info-renderer #title',
       '#title.ytd-video-primary-info-renderer',
       'h1.ytd-video-primary-info-renderer',
       '#video-title',
       '#title h1',
-      'ytd-watch-metadata #title-skeleton' // Even if it's a skeleton, we might want to try
+      'ytd-watch-metadata #title-skeleton'
     ];
 
-    let target = null;
-    let foundSelector = null;
     for (const selector of targetSelectors) {
       const elements = document.querySelectorAll(selector);
       for (const el of elements) {
-        // Find a visible title element that doesn't have our wrapper yet
-        if (el && el.offsetParent !== null && !el.querySelector('.ytap-native-wrapper')) {
-          target = el;
-          foundSelector = selector;
-          break;
+        const rect = el?.getBoundingClientRect?.();
+        const isVisible = !!rect && rect.width > 0 && rect.height > 0;
+        if (el && isVisible) {
+          return { target: el, selector };
         }
       }
-      if (target) break;
     }
 
-    console.log('[SaveZone] Target search result:', foundSelector ? `Found: ${foundSelector}` : 'No target found', 'target:', target ? 'ELEMENT' : 'NULL');
+    return { target: null, selector: null };
+  }
+
+  function findStableNativeButtonContainer() {
+    const stableSelectors = [
+      '#below #above-the-fold',
+      'ytd-watch-flexy #below #above-the-fold',
+      '#primary-inner #below #above-the-fold',
+      '#below',
+      '#primary-inner #below'
+    ];
+
+    for (const selector of stableSelectors) {
+      const container = document.querySelector(selector);
+      const rect = container?.getBoundingClientRect?.();
+      const isVisible = !!rect && rect.width > 0 && rect.height > 0;
+      if (container && isVisible) {
+        return { container, selector };
+      }
+    }
+
+    return { container: null, selector: null };
+  }
+
+  function ensureStableNativeButtonHost(container) {
+    if (!container) return null;
+
+    let host = container.querySelector(':scope > .ytap-native-host');
+    if (host) return host;
+
+    host = document.createElement('div');
+    host.className = 'ytap-native-host';
+    host.style.cssText = `
+      display: flex !important;
+      align-items: center !important;
+      justify-content: flex-start !important;
+      gap: 8px !important;
+      width: 100% !important;
+      position: relative !important;
+      z-index: 9999 !important;
+      pointer-events: auto !important;
+      margin: 0 0 12px 0 !important;
+    `;
+    container.insertBefore(host, container.firstChild);
+    return host;
+  }
+
+  function findNativeButtonMount() {
+    if (window.location.pathname === '/watch') {
+      const { container, selector } = findStableNativeButtonContainer();
+      if (container) {
+        const host = ensureStableNativeButtonHost(container);
+        if (!host) {
+          return {
+            mode: null,
+            container: null,
+            target: null,
+            selector: null
+          };
+        }
+        return {
+          mode: 'stable-container',
+          container: host,
+          target: null,
+          selector
+        };
+      }
+    }
+
+    const { target, selector } = findNativeButtonTarget();
+    if (!target) {
+      return {
+        mode: null,
+        container: null,
+        target: null,
+        selector: null
+      };
+    }
+
+    return {
+      mode: target.parentNode ? 'before-target' : 'append-target',
+      container: target.parentNode || target,
+      target,
+      selector
+    };
+  }
+
+  function isWrapperPositionedForMount(wrapper, mount) {
+    if (!wrapper || !mount?.mode) return false;
+    if (mount.mode === 'stable-container') {
+      return wrapper.parentNode === mount.container;
+    }
+    if (mount.mode === 'before-target') {
+      return !!mount.target && wrapper.parentNode === mount.target.parentNode && wrapper.nextSibling === mount.target;
+    }
+    if (mount.mode === 'append-target') {
+      return wrapper.parentNode === mount.target;
+    }
+    return false;
+  }
+
+  function mountNativeButtons(wrapper, mount) {
+    if (!wrapper || !mount?.mode) return false;
+
+    if (mount.mode === 'stable-container') {
+      if (wrapper.parentNode !== mount.container) {
+        mount.container.appendChild(wrapper);
+      }
+      return true;
+    }
+
+    if (mount.mode === 'before-target' && mount.target?.parentNode) {
+      mount.target.parentNode.insertBefore(wrapper, mount.target);
+      return true;
+    }
+
+    if (mount.mode === 'append-target' && mount.target) {
+      mount.target.appendChild(wrapper);
+      return true;
+    }
+
+    return false;
+  }
+
+  function syncExistingNativeButtons(requestId = buttonInjectionRequestId) {
+    if (requestId !== buttonInjectionRequestId) return false;
+    if (!isVideoPage()) return false;
+
+    syncNativeButtonState();
+    const existingWrapper = getNativeButtonWrapper();
+    if (!existingWrapper) return false;
+
+    const mount = findNativeButtonMount();
+    if (!mount.mode) return false;
+
+    if (!isWrapperPositionedForMount(existingWrapper, mount)) {
+      mountNativeButtons(existingWrapper, mount);
+    }
+
+    nativeButtonsInjected = true;
+    clearPendingButtonRetry();
+    if (typeof window._updateNativeToggle === 'function') {
+      window._updateNativeToggle(isEnabled);
+    }
+    return true;
+  }
+
+  function ensureNativeButtons(requestId = buttonInjectionRequestId) {
+    if (syncExistingNativeButtons(requestId)) {
+      return;
+    }
+    injectNativeButtons(0, requestId);
+  }
+
+  function injectNativeButtons(retryCount = 0, requestId = buttonInjectionRequestId) {
+    if (!chrome.runtime?.id) return;
+    if (requestId !== buttonInjectionRequestId) return;
+
+    // Only inject buttons on video pages
+    if (!isVideoPage()) return;
+    syncNativeButtonState();
+    
+    const existingWrappers = Array.from(document.querySelectorAll('.ytap-native-wrapper'));
+    const existingWrapper = existingWrappers[0] || null;
+    if (existingWrappers.length > 1) {
+      // If YouTube swapped DOM and we reinjected, keep one and clean up duplicates.
+      for (const extra of existingWrappers.slice(1)) extra.remove();
+    }
+    
+    // On first load, wait for document to be ready. 
+    // On SPA navigation, it will already be 'complete'.
+    if (document.readyState !== 'complete' && retryCount === 0) {
+      window.addEventListener('load', () => injectNativeButtons(0, requestId), { once: true });
+      return;
+    }
+    
+    const mount = findNativeButtonMount();
+    const foundSelector = mount.selector;
+
+    console.log('[SaveZone] Target search result:', foundSelector ? `Found: ${foundSelector}` : 'No target found', 'target:', mount.mode ? 'ELEMENT' : 'NULL');
 
     // If target not found, retry with exponential backoff (max 10 retries over ~46 seconds)
-    if (!target) {
+    if (!mount.mode) {
       console.log('[SaveZone] No target found, scheduling retry', retryCount + 1, 'of 10');
       if (retryCount < 10) {
         // Only retry if still on a video page
@@ -398,7 +702,11 @@
           return;
         }
         const delay = Math.min(1200 * Math.pow(1.3, retryCount), 8000);
-        setTimeout(() => injectNativeButtons(retryCount + 1), delay);
+        clearPendingButtonRetry();
+        pendingButtonRetry = setTimeout(() => {
+          pendingButtonRetry = null;
+          injectNativeButtons(retryCount + 1, requestId);
+        }, delay);
       } else {
         console.log('[SaveZone] MAX RETRIES EXHAUSTED - giving up');
       }
@@ -406,6 +714,26 @@
     }
 
     console.log('[SaveZone] About to inject buttons into:', foundSelector);
+
+    // If wrapper already exists, move it to the new title container instead of re-creating.
+    if (existingWrapper) {
+      const alreadyPositioned = isWrapperPositionedForMount(existingWrapper, mount);
+      if (alreadyPositioned) {
+        nativeButtonsInjected = true;
+        clearPendingButtonRetry();
+        if (typeof window._updateNativeToggle === 'function') {
+          window._updateNativeToggle(isEnabled);
+        }
+        return;
+      }
+      mountNativeButtons(existingWrapper, mount);
+      nativeButtonsInjected = true;
+      clearPendingButtonRetry();
+      if (typeof window._updateNativeToggle === 'function') {
+        window._updateNativeToggle(isEnabled);
+      }
+      return;
+    }
     
     // Create wrapper - simple flex container matching YouTube's style
     const wrapper = document.createElement('div');
@@ -414,8 +742,7 @@
       display: inline-flex !important;
       align-items: center !important;
       gap: 8px !important;
-      margin-left: 12px !important;
-      margin-right: 8px !important;
+      margin: 0 !important;
       visibility: visible !important;
       opacity: 1 !important;
       pointer-events: auto !important;
@@ -507,17 +834,13 @@
     wrapper.appendChild(toggleBtn);
     wrapper.appendChild(downloadBtn);
     
-    // Insert BEFORE target element (so it appears between video and title)
-    if (target.parentNode) {
-      target.parentNode.insertBefore(wrapper, target);
-    } else {
-      target.appendChild(wrapper);
-    }
+    mountNativeButtons(wrapper, mount);
     
     console.log('[SaveZone] Buttons injected between video and title');
     
     // Mark as injected to prevent re-injection
     nativeButtonsInjected = true;
+    clearPendingButtonRetry();
     
     // Keep active icon in sync
     window._updateNativeToggle = updateToggleIcon;
@@ -549,7 +872,7 @@
       // Still check runtime ID, but DON'T check isEnabled here. 
       // We need the toggle button even if currently disabled.
       if (!chrome.runtime?.id) return;
-      injectNativeButtons();
+      injectNativeButtons(0, buttonInjectionRequestId);
     }, 500);
   });
 
@@ -572,30 +895,45 @@
     if (!isVideoPage()) return;
     syncNativeButtonState();
     
-    // Check if video ID actually changed
     const newVideoId = getVideoId();
     if (!newVideoId) return;
     if (newVideoId === loadingVideoId) {
-      injectNativeButtons(0);
+      ensureNativeButtons(buttonInjectionRequestId);
       return;
     }
-    if (newVideoId === currentVideoId && document.querySelector('.ytap-native-wrapper')) return;
+    // If we're already loading/loaded this video (currentVideoId set, loadingVideoId cleared),
+    // just ensure buttons and return. Don't invalidate the session.
+    if (newVideoId === currentVideoId) {
+      ensureNativeButtons(buttonInjectionRequestId);
+      return;
+    }
+    if (newVideoId === currentVideoId && document.querySelector('.ytp-native-wrapper')) return;
     
-    // Reset state for new video
+    // Set loadingVideoId EARLY to prevent race condition with yt-navigate-finish events
+    // that fire multiple times during SPA navigation. This must happen before
+    // invalidateNavigationRequest() so subsequent events will hit the early return above.
+    loadingVideoId = newVideoId;
+    
     invalidateNavigationRequest();
-    nativeButtonsInjected = false;
     streamRetryCount = 0;
     reconnectAttempts = 0;
-    loadingVideoId = null;
+    currentVideoId = null;
+    currentAudioInfo = null;
+    clearPendingButtonRetry();
+    buttonInjectionRequestId += 1;
     
-    // Pause stale audio immediately so only the new navigation can resume playback.
     if (audioElement) {
       audioElement.pause();
     }
     cleanupNavigationArtifacts();
     
-    injectNativeButtons(0);
-    processCurrentVideo(true, newVideoId); // Start audio for new video
+    const session = createSession(newVideoId, SESSION_TRIGGER.SIDEBAR);
+    console.log(`[SaveZone:DEBUG] doHandleNewVideo created session=${session.sessionId}, calling processCurrentVideo`);
+    updateSessionStatus(SESSION_STATUS.LOADING_STREAM);
+    
+    ensureNativeButtons(buttonInjectionRequestId);
+    const result = processCurrentVideo(true, newVideoId);
+    console.log(`[SaveZone:DEBUG] processCurrentVideo returned: ${result}`);
   }
 
   // Listen for YouTube's navigation completion events
@@ -904,14 +1242,13 @@
         applyAggressiveBlock();
       }
     }
-    processCurrentVideo();
+    // Don't call processCurrentVideo() here - the retry mechanism in processCurrentVideo
+    // will handle it once isEnabledResolved becomes true. Calling it here without
+    // forceReload=true would cause it to return early due to loadingVideoId check.
     injectNativeButtons();
   });
 
   function showAudioOverlay(videoId) {
-    // Always remove existing overlay to ensure we update with new video ID details
-    removeAudioOverlay();
-    
     // Guard: don't show if disabled or no video ID
     if (!isEnabled || !videoId) return;
 
@@ -922,6 +1259,13 @@
       }
       return loadingVideoId === null && videoId === currentVideoId;
     };
+
+    // Only remove normal overlay, NOT error overlay.
+    // Error overlay is cleared only when:
+    // 1. User clicks "Try Again" or "Watch Video Instead"
+    // 2. Audio successfully starts playing
+    const normalOverlay = document.getElementById('yt-audio-overlay');
+    if (normalOverlay) normalOverlay.remove();
 
     const hqdefaultUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
     
@@ -1147,7 +1491,6 @@
     
     playerEl.appendChild(errorOverlay);
     
-    // Attach retry handler properly
     const retryBtn = document.getElementById('yt-error-retry-btn');
     if (retryBtn) {
       retryBtn.addEventListener('click', () => {
@@ -1156,6 +1499,7 @@
         clearUserFacingErrorState();
         streamRetryCount = 0;
         reconnectAttempts = 0;
+        logRecoveryAction('manual-retry');
         processCurrentVideo(true, getVideoId());
       });
     }
@@ -1166,6 +1510,10 @@
         const errorOverlay = document.getElementById('yt-audio-error-overlay');
         if (errorOverlay) errorOverlay.remove();
         clearUserFacingErrorState();
+        if (lastTransitionResumeTime > 0) {
+          lastKnownAudioTime = lastTransitionResumeTime;
+        }
+        logRecoveryAction('watch-native-video');
         turnOffAudioModeFromError();
       });
     }
@@ -2180,12 +2528,16 @@
     const moviePlayer = document.getElementById('movie_player');
     if (!moviePlayer) return false;
     
-    // Check for actual ad overlay elements (more reliable than class names)
-    const adOverlay = document.querySelector('.ad-showing, .video-ads, .ytp-ad-player-overlay, .ytp-ad-text');
-    if (adOverlay) return true;
+    // In Brave, ad-related classes might persist even after ads are blocked
+    // Only return true if we have strong evidence of actual ad playback
+    const adOverlay = document.querySelector('.ytp-ad-player-overlay, .ytp-ad-text, .ad-showing');
+    if (!adOverlay) return false;
     
-    // Also check class names but be more strict
-    return moviePlayer.classList.contains('ad-interrupting');
+    // Additional check: verify the ad overlay is actually visible/present
+    const isVisible = adOverlay.offsetParent !== null || adOverlay.style.display !== 'none';
+    if (!isVisible) return false;
+    
+    return true;
   }
 
   // Only updates DOM — never touches playback. Caller is responsible for play/pause.
@@ -2216,12 +2568,23 @@
       nativePlayer.pause();
     }
 
+    // Always use a fresh element per same-tab transition attempt to avoid stale
+    // listener behavior accumulating across navigations.
+    if (audioElement) {
+      releaseAudioElement(audioElement);
+      audioElement = null;
+    }
+
     if (!audioElement) {
       audioElement = new Audio();
       // Do NOT set crossOrigin — it triggers CORS preflight that many YouTube CDN nodes reject
 
+      const sessionToken = loadToken;
+      const sessionVideoId = loadedVideoId;
+
       // Wire all events first, THEN load src (so no events are missed)
       audioElement.addEventListener('play', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         lastHeartbeatTime = audioElement.currentTime;
         applyPlaybackSpeed(playbackSpeed, false);
         updatePlayIcon(true);
@@ -2230,31 +2593,53 @@
       });
 
       audioElement.addEventListener('pause', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         updatePlayIcon(false);
         safeSend({ type: 'TOGGLE_PLAY', isPlaying: false });
 
       });
 
-      audioElement.addEventListener('canplay', () => setIsLoading(false));
-      audioElement.addEventListener('waiting', () => setIsLoading(true));
-      audioElement.addEventListener('stalled', () => setIsLoading(true));
+      audioElement.addEventListener('canplay', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
+        setIsLoading(false);
+      });
+      audioElement.addEventListener('waiting', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
+        setIsLoading(true);
+      });
+      audioElement.addEventListener('stalled', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
+        setIsLoading(true);
+      });
 
       audioElement.addEventListener('playing', () => {
-        reconnectAttempts = 0; // Reset reconnect count on successful playback
-        streamRetryCount = 0; // Reset stream retry count on successful playback
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
+        reconnectAttempts = 0;
+        streamRetryCount = 0;
         setIsLoading(false);
         lastHeartbeatTime = audioElement.currentTime;
+        audioPlayInitiated = true;
+        updateSessionStatus(SESSION_STATUS.PLAYING);
+        updatePlayIcon(true);
+        safeSend({ type: 'TOGGLE_PLAY', isPlaying: true });
+        // Clear error overlay now that audio is successfully playing
+        const errorOverlay = document.getElementById('yt-audio-error-overlay');
+        if (errorOverlay) errorOverlay.remove();
+        clearUserFacingErrorState();
       });
 
       audioElement.addEventListener('seeking', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         lastHeartbeatTime = audioElement.currentTime;
       });
 
       audioElement.addEventListener('seeked', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         lastHeartbeatTime = audioElement.currentTime;
       });
 
       audioElement.addEventListener('timeupdate', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         // Update mini player progress bar
         if (audioElement.duration) {
           const pct = (audioElement.currentTime / audioElement.duration) * 100;
@@ -2316,46 +2701,48 @@
       });
 
       audioElement.addEventListener('ended', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         updatePlayIcon(false);
       });
 
       audioElement.addEventListener('error', () => {
+        if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         const error = audioElement.error;
         const msg = error ? `Code ${error.code}; Message: ${error.message}` : 'Unknown error event';
-        console.error('Audio element error details:', msg);
+        console.error(`[SaveZone:Audio:${sessionToken}] Error | code=${error?.code || 'unknown'} | msg=${msg}`);
 
-        // Error codes: 1=Aborted, 2=Network, 3=Decode, 4=SourceNotSupported (format error)
-        // Attempt recovery for all errors except 1 (aborted)
         if (isEnabled && currentVideoId && error && error.code >= 2) {
           if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++;
             const delay = BASE_RETRY_DELAY * Math.pow(2, reconnectAttempts - 1);
-            console.log(`[SaveZone] Mid-stream error, reconnect ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${delay}ms`);
+            console.log(`[SaveZone:Audio:${sessionToken}] Mid-stream reconnect ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${delay}ms`);
             const currentPos = audioElement.currentTime;
             setIsLoading(true);
             pendingResumeTime = currentPos;
             loadingVideoId = currentVideoId;
-            scheduleVideoRetry(currentVideoId, delay, navigationRequestToken);
+            scheduleVideoRetry(currentVideoId, delay, navigationRequestToken, activeSession?.sessionId);
           } else {
-            console.log('[SaveZone] Max mid-stream reconnects exhausted');
+            console.log(`[SaveZone:Audio:${sessionToken}] Max mid-stream reconnects exhausted`);
             setIsLoading(false);
-            setUserFacingErrorState({
-              title: 'Playback was interrupted',
-              message: 'SaveZone lost the current audio stream and could not reconnect.',
-              hint: 'Try again, or switch back to normal video playback.'
-            });
+            logSessionError(
+              'playback-interrupted',
+              'Playback was interrupted',
+              'SaveZone lost the current audio stream and could not reconnect.',
+              'Try again, or switch back to normal video playback.'
+            );
+            updateSessionStatus(SESSION_STATUS.ERROR);
             showConnectionError();
           }
         }
       });
 
-      // Now load src and play — all listeners are already wired above
       setAudioSourceAndSeek(audioElement, streamData.url, startTime)
         .then(() => {
           if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) {
             return;
           }
           setIsLoading(false);
+          updateSessionStatus(SESSION_STATUS.READY);
           updatePlayerUI(streamData);
           chrome.storage.local.get(['autoplayEnabled'], (result) => {
             if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) return;
@@ -2370,41 +2757,13 @@
           if (loadToken !== navigationRequestToken) return;
           setIsLoading(false);
           console.log('Audio source load failed:', e.message);
-          setUserFacingErrorState({
-            title: 'Audio file could not be opened',
-            message: 'SaveZone received a stream URL, but playback could not start for this video.',
-            hint: 'Try again, or switch back to normal video playback.'
-          });
-          showConnectionError();
-        });
-
-    } else {
-      // Existing element — load new URL if needed, or seek + play
-      setAudioSourceAndSeek(audioElement, streamData.url, startTime)
-        .then(() => {
-          if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) {
-            return;
-          }
-          setIsLoading(false);
-          updatePlayerUI(streamData);
-          chrome.storage.local.get(['autoplayEnabled'], (result) => {
-            if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) return;
-            if (result.autoplayEnabled !== false) {
-              audioElement.play().catch(e => console.log('Play error:', e));
-            } else {
-              audioElement.pause();
-            }
-          });
-        })
-        .catch(e => {
-          if (loadToken !== navigationRequestToken) return;
-          setIsLoading(false);
-          console.log('Audio source load failed (existing):', e.message);
-          setUserFacingErrorState({
-            title: 'SaveZone could not switch to the new video audio',
-            message: 'The player could not load the new stream during navigation.',
-            hint: 'Try again, or switch back to normal video playback.'
-          });
+          logSessionError(
+            'audio-load-failed',
+            'Audio file could not be opened',
+            'SaveZone received a stream URL, but playback could not start for this video.',
+            'Try again, or switch back to normal video playback.'
+          );
+          updateSessionStatus(SESSION_STATUS.ERROR);
           showConnectionError();
         });
     }
@@ -2432,25 +2791,39 @@
     });
   }
 
-  function scheduleVideoRetry(videoId, delay, token) {
+  function scheduleVideoRetry(videoId, delay, token, sessionId) {
     clearPendingNavigationRetry();
     pendingNavigationRetry = setTimeout(() => {
-      if (!isCurrentNavigation(token, videoId)) return;
+      if (!isCurrentNavigation(token, videoId, sessionId)) return;
       processCurrentVideo(true, videoId);
     }, delay);
   }
 
   async function processCurrentVideo(forceReload = false, explicitVideoId = null) {
+    audioPlayInitiated = false;
+    console.log(`[SaveZone:DEBUG] processCurrentVideo called: forceReload=${forceReload}, explicitVideoId=${explicitVideoId}, isEnabledResolved=${isEnabledResolved}, isEnabled=${isEnabled}, currentStreamState=${activeSession?.streamRequestState}`);
+    
+    // Guard: capture session ID at start, check if still valid before proceeding
+    const initialSessionId = activeSession?.sessionId;
+    if (!initialSessionId) {
+      console.log('[SaveZone:DEBUG] processCurrentVideo: no active session, returning');
+      return;
+    }
+    
     if (!isEnabledResolved) {
+      console.log('[SaveZone:DEBUG] processCurrentVideo: isEnabledResolved=false, scheduling retry');
       setTimeout(() => processCurrentVideo(forceReload, explicitVideoId), 50);
       return;
     }
     if (!isEnabled) {
+      console.log('[SaveZone:DEBUG] processCurrentVideo: isEnabled=false, returning');
       setIsLoading(false);
       return;
     }
 
     const videoId = explicitVideoId || getVideoId();
+    
+    console.log(`[SaveZone:DEBUG] processCurrentVideo: videoId=${videoId}`);
 
     if (!videoId) {
       invalidateNavigationRequest();
@@ -2463,22 +2836,38 @@
     }
 
     if (!forceReload) {
-      if (videoId === currentVideoId && !isLoading) return;
-      if (videoId === loadingVideoId) return;
+      if (videoId === currentVideoId && !isLoading) {
+        console.log('[SaveZone:DEBUG] processCurrentVideo: returning early (videoId === currentVideoId && !isLoading)');
+        return;
+      }
+      if (videoId === loadingVideoId) {
+        console.log('[SaveZone:DEBUG] processCurrentVideo: returning early (videoId === loadingVideoId)');
+        return;
+      }
+      invalidateNavigationRequest();
     }
 
-    invalidateNavigationRequest();
     const token = navigationRequestToken;
+    
+    // Guard: if a stream fetch is already in flight for THIS session, don't start another
+    if (activeSession?.streamRequestState === SESSION_STREAM_STATE.IN_FLIGHT) {
+      console.log(`[SaveZone:DEBUG] processCurrentVideo: stream already in flight (state=${activeSession.streamRequestState}), returning`);
+      return;
+    }
+    
     loadingVideoId = videoId;
+    setSessionStreamState(SESSION_STREAM_STATE.IN_FLIGHT);
+    console.log(`[SaveZone:DEBUG] processCurrentVideo: set streamState=IN_FLIGHT, sessionId=${activeSession?.sessionId}`);
     currentAudioInfo = null;
     cleanupNavigationArtifacts();
     setIsLoading(true);
 
     if (isAdShowing()) {
+      console.log(`[SaveZone:DEBUG] Ad showing, scheduling retry for session ${initialSessionId}`);
       if (playerContainer) playerContainer.style.display = 'none';
       removeAggressiveBlock();
       setIsLoading(false);
-      scheduleVideoRetry(videoId, 1000, token);
+      scheduleVideoRetry(videoId, 1000, token, initialSessionId);
       return;
     }
 
@@ -2486,12 +2875,17 @@
     const startTime = (pendingResumeTime > 0)
       ? pendingResumeTime
       : (nativePlayer ? nativePlayer.currentTime : 0);
+    console.log(`[SaveZone:DEBUG] startTime=${startTime}, pendingResumeTime=${pendingResumeTime}`);
+    lastTransitionResumeTime = startTime;
     pendingResumeTime = 0;
 
     if (audioElement) {
-      audioElement.pause();
+      console.log(`[SaveZone:DEBUG] Releasing existing audio element`);
+      releaseAudioElement(audioElement);
+      audioElement = null;
     }
     if (nativePlayer && !nativePlayer.paused) {
+      console.log(`[SaveZone:DEBUG] Pausing native player`);
       nativePlayer.pause();
     }
 
@@ -2499,7 +2893,8 @@
     applyAggressiveBlock();
 
     if (!chrome.runtime?.id) {
-      if (isCurrentNavigation(token, videoId)) {
+      console.log(`[SaveZone:DEBUG] chrome.runtime.id missing, returning`);
+      if (isCurrentNavigation(token, videoId, initialSessionId)) {
         loadingVideoId = null;
         setIsLoading(false);
         removeAggressiveBlock();
@@ -2507,71 +2902,104 @@
       return;
     }
 
+    console.log(`[SaveZone:DEBUG] Awaiting chrome.storage.local.get for session ${initialSessionId}`);
     const prefs = await chrome.storage.local.get('preferredFormatId');
-    if (!isCurrentNavigation(token, videoId) || !chrome.runtime?.id) {
-      if (token === navigationRequestToken) {
+    console.log(`[SaveZone:DEBUG] Storage prefs loaded: ${JSON.stringify(prefs)}`);
+    
+    const isNavValid = isCurrentNavigation(token, videoId, initialSessionId);
+    console.log(`[SaveZone:DEBUG] After storage get, isCurrentNavigation=${isNavValid}, chrome.runtime?.id=${!!chrome.runtime?.id}`);
+    
+    if (!isNavValid || !chrome.runtime?.id) {
+      console.log(`[SaveZone:DEBUG] Navigation invalid or no runtime, returning. isNavValid=${isNavValid}, hasRuntime=${!!chrome.runtime?.id}`);
+      if (activeSession?.sessionId === initialSessionId) {
         setIsLoading(false);
       }
       return;
     }
     const formatId = prefs.preferredFormatId || null;
 
-    streamRequestController = new AbortController();
+    console.log(`[SaveZone:DEBUG] Creating AbortController for session ${initialSessionId}, token=${token}`);
+    activeSession.requestController = new AbortController();
+    setSessionStreamState(SESSION_STREAM_STATE.IN_FLIGHT);
+    console.log(`[SaveZone:Stream:${token}] Request start | videoId=${videoId} | formatId=${formatId || 'auto'}`);
     let streamData = null;
     try {
-      streamData = await fetchStreamUrl(videoId, formatId, streamRequestController);
+      console.log(`[SaveZone:DEBUG] Awaiting fetchStreamUrl for session ${initialSessionId}`);
+      streamData = await fetchStreamUrl(videoId, formatId, activeSession.requestController);
+      console.log(`[SaveZone:DEBUG] fetchStreamUrl resolved, streamData=${streamData ? 'exists' : 'null'}`);
     } catch (error) {
-      console.error('[SaveZone] Unexpected stream fetch failure:', error);
-      if (isCurrentNavigation(token, videoId)) {
+      console.error(`[SaveZone:Stream:${token}] Request failed | videoId=${videoId} | error=${error.message}`);
+      setSessionStreamState(SESSION_STREAM_STATE.FAILED);
+      if (isCurrentNavigation(token, videoId, initialSessionId)) {
         loadingVideoId = null;
         setIsLoading(false);
-        setUserFacingErrorState({
-          title: 'Something unexpected interrupted audio mode',
-          message: 'SaveZone hit an internal error while preparing this video.',
-          hint: 'Try again. If it keeps happening, refresh the page.'
-        });
+        logSessionError(
+          'engine-error',
+          'Something unexpected interrupted audio mode',
+          'SaveZone hit an internal error while preparing this video.',
+          'Try again. If it keeps happening, refresh the page.'
+        );
+        updateSessionStatus(SESSION_STATUS.ERROR);
         showConnectionError();
       }
-      streamRequestController = null;
+      activeSession.requestController = null;
       return;
     }
-    if (streamRequestController?.signal.aborted) {
-      if (isCurrentNavigation(token, videoId)) {
+    
+    console.log(`[SaveZone:DEBUG] Checking abort state: requestController=${!!activeSession.requestController}, aborted=${activeSession.requestController?.signal.aborted}`);
+    if (activeSession.requestController?.signal.aborted) {
+      console.log(`[SaveZone:Stream:${token}] Request aborted | videoId=${videoId}`);
+      setSessionStreamState(SESSION_STREAM_STATE.ABORTED);
+      if (isCurrentNavigation(token, videoId, initialSessionId)) {
         loadingVideoId = null;
         setIsLoading(false);
       }
       return;
     }
-    streamRequestController = null;
+    activeSession.requestController = null;
+    setSessionStreamState(SESSION_STREAM_STATE.RESOLVED);
+    console.log(`[SaveZone:Stream:${token}] Request resolved | videoId=${videoId}`);
 
-    if (!isCurrentNavigation(token, videoId)) {
+    if (!isCurrentNavigation(token, videoId, initialSessionId)) {
+      console.log(`[SaveZone:DEBUG] Stream resolved but navigation invalid, returning`);
       return;
     }
 
     if (streamData) {
+      console.log(`[SaveZone:DEBUG] Stream data received, initializing audio player for session ${initialSessionId}`);
       streamRetryCount = 0;
       currentVideoId = videoId;
       loadingVideoId = null;
       currentAudioInfo = streamData;
       clearUserFacingErrorState();
+      updateSessionStatus(SESSION_STATUS.LOADING_AUDIO);
       showAudioOverlay(videoId);
       initAudioPlayer(streamData, startTime, token, videoId);
       setTimeout(() => {
-        if (token === navigationRequestToken && getVideoId() === videoId) {
-          injectNativeButtons(0);
+        console.log(`[SaveZone:DEBUG] setTimeout callback, checking session validity`);
+        if (activeSession?.sessionId === initialSessionId && getVideoId() === videoId) {
+          ensureNativeButtons(buttonInjectionRequestId);
         }
       }, 200);
     } else {
+      console.log(`[SaveZone:DEBUG] No stream data, scheduling retry`);
       removeAggressiveBlock();
       streamRetryCount++;
-      if (streamRetryCount <= MAX_RETRIES && isCurrentNavigation(token, videoId)) {
+      if (streamRetryCount <= MAX_RETRIES && isCurrentNavigation(token, videoId, initialSessionId)) {
         const delay = BASE_RETRY_DELAY * Math.pow(2, streamRetryCount - 1);
         console.log(`[SaveZone] Stream fetch failed, retry ${streamRetryCount}/${MAX_RETRIES} in ${delay}ms`);
-        scheduleVideoRetry(videoId, delay, token);
-      } else if (isCurrentNavigation(token, videoId)) {
+        scheduleVideoRetry(videoId, delay, token, initialSessionId);
+      } else if (isCurrentNavigation(token, videoId, initialSessionId)) {
         console.log('[SaveZone] Max retries exhausted - showing error state');
         loadingVideoId = null;
         setIsLoading(false);
+        logSessionError(
+          'engine-unavailable',
+          'Could not load audio stream',
+          'SaveZone could not reach the local engine or receive a valid stream.',
+          'Make sure the audio engine is running, then try again.'
+        );
+        updateSessionStatus(SESSION_STATUS.ERROR);
         showConnectionError();
       }
     }
@@ -2718,7 +3146,7 @@
     } else if (message.type === 'GET_STATUS') {
       const response = {
         audioUrl: audioElement?.src || null,
-        isPlaying: !audioElement?.paused,
+        isPlaying: audioPlayInitiated && !audioElement?.paused,
         title: currentAudioInfo?.title || document.querySelector('.yt-audio-player-title')?.textContent || 'YouTube Audio',
         artist: currentAudioInfo?.artist || document.querySelector('.yt-audio-player-info')?.textContent || '',
         formats: currentAudioInfo?.formats || [],
