@@ -19,6 +19,13 @@ function apiFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, { ...options, headers });
 }
 
+function isEngineUnreachableError(error) {
+  if (!error || error.name === 'AbortError') return false;
+  if (error instanceof TypeError) return true;
+  const msg = String(error.message || '').toLowerCase();
+  return msg.includes('failed to fetch') || msg.includes('networkerror');
+}
+
 async function getSessionStates() {
   const result = await chrome.storage.local.get([SESSION_STATES_KEY, LEGACY_SESSION_KEY]);
   const sessionStates = result[SESSION_STATES_KEY];
@@ -430,7 +437,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       })
       .catch(e => {
-        sendResponse({ success: false, error: e.message });
+        sendResponse({
+          success: false,
+          error: e.message,
+          engineOffline: isEngineUnreachableError(e)
+        });
       });
 
     return true;
@@ -439,8 +450,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   else if (message.type === 'GET_ACTIVE_DOWNLOADS') {
     apiFetch('/downloads/status')
       .then(r => r.json())
-      .then(data => sendResponse({ downloads: data.downloads || [] }))
-      .catch(() => sendResponse({ downloads: [] }));
+      .then(data => sendResponse({ downloads: data.downloads || [], engineOffline: false }))
+      .catch((e) => sendResponse({ downloads: [], engineOffline: isEngineUnreachableError(e) }));
     return true;
   }
 

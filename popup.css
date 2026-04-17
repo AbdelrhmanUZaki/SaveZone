@@ -1767,3 +1767,7 @@ body.expanded {
 .toast-success {
   border-left: 3px solid var(--accent-success);
 }
+
+.toast-error {
+  border-left: 3px solid var(--accent-danger);
+}
