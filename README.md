@@ -96,3 +96,9 @@ Logs:
 ## Development
 
 - Run tests: `uv run pytest`
+
+---
+
+## License
+
+See [LICENSE](LICENSE) for details.
