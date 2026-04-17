@@ -51,6 +51,7 @@ Mac/Linux:
 Windows:
 - Temporary: double-click `start_audio_engine.bat`
 - Permanent/uninstall: `start_audio_engine.bat --install` / `start_audio_engine.bat --uninstall`
+- Preflight checks: `start_audio_engine.bat --doctor`
 
 Linux service notes:
 - Uses `systemd --user` when available.
@@ -59,7 +60,9 @@ Linux service notes:
 Offline/locked-down machines:
 - Build the venv once on a machine with network: `uv sync --no-dev`
 - Copy the project (including `.venv`) to the target machine
-- Start without syncing: `./start_audio_engine.sh --no-sync`
+- Start without syncing:
+  - Mac/Linux: `./start_audio_engine.sh --no-sync`
+  - Windows: `start_audio_engine.bat --no-sync`
 
 ---
 
@@ -74,10 +77,12 @@ Offline/locked-down machines:
 ## Troubleshooting
 
 - “Engine offline” in the extension: start the engine (`./start_audio_engine.sh`) or install it (`./start_audio_engine.sh --install`).
-- Port `8000` already in use: stop the existing engine (`./start_audio_engine.sh --uninstall`) or free the port.
+- Port `8000` already in use: stop the existing engine (`./start_audio_engine.sh --uninstall` or `start_audio_engine.bat --uninstall`) or free the port.
 - `uv` not found:
   - Install `uv` yourself, or
-  - Bootstrap it: `./start_audio_engine.sh --bootstrap-uv` (requires `curl` + network)
+  - Bootstrap it:
+    - Mac/Linux: `./start_audio_engine.sh --bootstrap-uv` (requires `curl` + network)
+    - Windows: `start_audio_engine.bat --bootstrap-uv` (requires PowerShell + network)
 - Downloads not starting: confirm the engine is running and check `engine.log` (firewall/antivirus can block localhost on some systems).
 
 Logs:
