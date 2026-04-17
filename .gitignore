@@ -23,6 +23,7 @@ engine.log
 # Runtime artifacts
 engine.pid
 engine.alert
+engine.lock
 
 # Test artifacts
 .pytest_cache/
