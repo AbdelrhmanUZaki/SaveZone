@@ -18,6 +18,8 @@ Key features:
 
 The local engine runs on `http://127.0.0.1:8000`.
 
+> Inspired by [youtube-audio-mode](https://github.com/devahmedadli/youtube-audio-mode) by [Ahmed Nasser](https://github.com/devahmedadli).
+
 ---
 
 ## Requirements
