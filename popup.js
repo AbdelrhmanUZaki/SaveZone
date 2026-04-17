@@ -385,6 +385,19 @@ document.addEventListener('DOMContentLoaded', () => {
   const volumeOnIcon = document.querySelector('.volume-on-icon');
   const volumeOffIcon = document.querySelector('.volume-off-icon');
   const overlayStyle = document.getElementById('overlayStyle');
+  let hasAuthoritativePopupVolume = false;
+
+  const applyPopupVolumeState = (rawVolume) => {
+    const vol = Math.max(0, Math.min(100, Math.round(Number(rawVolume) || 0)));
+    if (popupVolume) {
+      popupVolume.value = vol;
+      popupVolume.style.setProperty('--vol-percent', vol + '%');
+    }
+    previousVolume = vol;
+    isMuted = vol === 0;
+    if (volumeOnIcon) volumeOnIcon.style.display = isMuted ? 'none' : 'block';
+    if (volumeOffIcon) volumeOffIcon.style.display = isMuted ? 'block' : 'none';
+  };
 
   // Load saved state
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -419,18 +432,8 @@ document.addEventListener('DOMContentLoaded', () => {
         overlayStyle.value = result.overlayStyle;
       }
 
-      if (result.userVolume !== undefined) {
-        const vol = result.userVolume;
-        if (popupVolume) popupVolume.value = vol;
-        popupVolume?.style.setProperty('--vol-percent', vol + '%');
-        previousVolume = vol;
-        if (vol === 0) {
-          isMuted = true;
-          if (volumeOnIcon) volumeOnIcon.style.display = 'none';
-          if (volumeOffIcon) volumeOffIcon.style.display = 'block';
-        }
-
-        sendToActiveTab({ type: 'VOLUME', volume: vol / 100 });
+      if (result.userVolume !== undefined && !hasAuthoritativePopupVolume) {
+        applyPopupVolumeState(result.userVolume);
       }
 
       const toggleInput = masterToggle.querySelector('input');
@@ -506,20 +509,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Master toggle (Per-Tab Enable/Disable)
   masterToggle.addEventListener('click', (e) => {
+    if (!isRestricted) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const input = masterToggle.querySelector('input');
+    if (input) {
+      input.checked = false;
+    }
+    showRestrictionWarning();
+  });
+
+  const masterToggleInput = masterToggle?.querySelector('input');
+  masterToggleInput?.addEventListener('change', () => {
     if (isRestricted) {
-      e.preventDefault();
-      e.stopPropagation();
-      // Ensure checkbox state doesn't change visually if it was clicked
-      const input = masterToggle.querySelector('input');
-      if (input) input.checked = !input.checked;
+      masterToggleInput.checked = false;
       showRestrictionWarning();
       return;
     }
-    const input = masterToggle.querySelector('input');
-    const isEnabled = input.checked;
+    const isEnabled = masterToggleInput.checked;
     console.log('[POPUP] Toggle extension (TAB-SPECIFIC):', isEnabled);
-    // Don't update global storage here, just tell the current tab
-    sendToActiveTab({ type: 'STATE_CHANGED', enabled: isEnabled });
+    // Route through native in-page toggle path for exact behavior parity.
+    sendToActiveTab({ type: 'TOGGLE_FROM_POPUP', enabled: isEnabled });
     updateUI();
   });
 
@@ -718,17 +728,27 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
 
+      const duration = Number.isFinite(message.duration) && message.duration > 0
+        ? message.duration
+        : 0;
+      const currentTime = Number.isFinite(message.currentTime)
+        ? Math.max(0, duration > 0 ? Math.min(message.currentTime, duration) : message.currentTime)
+        : 0;
+      const position = Number.isFinite(message.position)
+        ? Math.max(0, Math.min(1, message.position))
+        : (duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0);
+
       if (progressFill) {
-        progressFill.style.width = (message.position * 100) + '%';
+        progressFill.style.width = (position * 100) + '%';
       }
-      if (timeCurrent && message.currentTime != null) {
-        timeCurrent.textContent = formatTimeShort(message.currentTime);
+      if (timeCurrent) {
+        timeCurrent.textContent = formatTimeShort(currentTime);
       }
-      if (timeTotal && message.duration) {
-        timeTotal.textContent = formatTimeShort(message.duration);
+      if (timeTotal && duration > 0) {
+        timeTotal.textContent = formatTimeShort(duration);
       }
       if (progressThumb) {
-        progressThumb.style.left = (message.position * 100) + '%';
+        progressThumb.style.left = (position * 100) + '%';
       }
     }
     else if (message.type === 'AUDIO_UPDATED') {
@@ -758,14 +778,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     else if (message.type === 'VOLUME_SYNCED_FROM_YT') {
       const vol = message.volume;
-      if (popupVolume) {
-        popupVolume.value = vol;
-        popupVolume.style.setProperty('--vol-percent', vol + '%');
-      }
-      previousVolume = vol;
-      isMuted = vol === 0;
-      if (volumeOnIcon) volumeOnIcon.style.display = isMuted ? 'none' : 'block';
-      if (volumeOffIcon) volumeOffIcon.style.display = isMuted ? 'block' : 'none';
+      hasAuthoritativePopupVolume = true;
+      applyPopupVolumeState(vol);
+      chrome.storage.local.set({ userVolume: vol });
     }
     else if (message.type === 'REQUEST_TOGGLE_FROM_MINIPLAYER') {
       // Toggle the per-tab state (same logic as master toggle click)
@@ -777,7 +792,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const newState = !currentState;
         
         // Send to content script to toggle
-        sendToActiveTab({ type: 'STATE_CHANGED', enabled: newState });
+        sendToActiveTab({ type: 'TOGGLE_FROM_POPUP', enabled: newState });
         updateUI();
       }
     }
@@ -804,6 +819,10 @@ document.addEventListener('DOMContentLoaded', () => {
           if (currentAudioInfo && !currentAudioInfo.formats) currentAudioInfo.formats = [];
           isPlaying = response.isPlaying;
           setQuickPlaybackSpeedUI(response.currentSpeed || response.preferredSpeed || '1');
+          if (Number.isFinite(response.volume)) {
+            hasAuthoritativePopupVolume = true;
+            applyPopupVolumeState(response.volume);
+          }
 
           // SYNC MASTER TOGGLE WITH TAB'S STATE
           if (response.isEnabled !== undefined) {
@@ -967,21 +986,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const downloadLoading = document.getElementById('downloadLoading');
   const downloadError = document.getElementById('downloadError');
   const downloadFormats = document.getElementById('downloadFormats');
-  let downloadsPollTimer = null;
-
-  function stopDownloadsPolling() {
-    if (downloadsPollTimer) {
-      clearTimeout(downloadsPollTimer);
-      downloadsPollTimer = null;
-    }
-  }
-
-  function scheduleDownloadsPolling(delay = 1200) {
-    stopDownloadsPolling();
-    downloadsPollTimer = setTimeout(() => {
-      updateActiveDownloads();
-    }, delay);
-  }
 
   function isDownloadPanelOpen() {
     return !!downloadPanel && downloadPanel.style.display === 'block';
@@ -1000,7 +1004,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
       if (!isVisible) {
         await fetchAndRenderFormats();
-        updateActiveDownloads();
+        // Recovery path: if a download is already running (e.g. popup reopened),
+        // perform one status check and resume polling only when needed.
+        const status = await updateActiveDownloads();
+        if (status?.hasActiveDownloads) {
+          startDownloadsPolling({ immediate: false });
+        } else {
+          stopDownloadsPolling();
+        }
       } else {
         stopDownloadsPolling();
       }
@@ -1325,16 +1336,16 @@ document.addEventListener('DOMContentLoaded', () => {
             alert('✅ Already downloaded!');
           } else if (response.renamed_old) {
             alert('⚠️ File already exists. Previous file was renamed (e.g., _old1) and new download started.');
-          } else {
-            btn.innerHTML = '✓';
-            btn.style.background = 'var(--accent-success)';
-            showToast('Download started. Track progress below.');
-            updateActiveDownloads();
-            
-            // UX Enhancement: Scroll to progress bar
-            const activeSection = document.getElementById('activeDownloads');
-            if (activeSection) {
-              activeSection.style.display = 'block'; 
+	          } else {
+	            btn.innerHTML = '✓';
+	            btn.style.background = 'var(--accent-success)';
+	            showToast('Download started. Track progress below.');
+	            startDownloadsPolling({ immediate: true, optimisticActive: true });
+	            
+	            // UX Enhancement: Scroll to progress bar
+	            const activeSection = document.getElementById('activeDownloads');
+	            if (activeSection) {
+	              activeSection.style.display = 'block'; 
               setTimeout(() => {
                 window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
               }, 150);
@@ -1396,6 +1407,62 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+
+  let downloadsPollEnabled = false;
+  let downloadsPollTimer = null;
+  let downloadsPollInFlight = false;
+  let downloadsLastKnownActive = false;
+
+  function stopDownloadsPolling() {
+    downloadsPollEnabled = false;
+    if (downloadsPollTimer) {
+      clearTimeout(downloadsPollTimer);
+      downloadsPollTimer = null;
+    }
+  }
+
+  function scheduleDownloadsPoll(delayMs) {
+    if (!downloadsPollEnabled) return;
+    if (downloadsPollTimer) clearTimeout(downloadsPollTimer);
+    downloadsPollTimer = setTimeout(runDownloadsPoll, delayMs);
+  }
+
+  function startDownloadsPolling({ immediate = false, optimisticActive = false } = {}) {
+    downloadsPollEnabled = true;
+    if (optimisticActive) downloadsLastKnownActive = true;
+    scheduleDownloadsPoll(immediate ? 0 : 1000);
+  }
+
+  async function runDownloadsPoll() {
+    if (!downloadsPollEnabled) return;
+    if (downloadsPollInFlight) return;
+    downloadsPollInFlight = true;
+    try {
+      const result = await updateActiveDownloads();
+      if (!downloadsPollEnabled) return;
+      if (result?.transientError) {
+        // Retry only when we previously confirmed active downloads.
+        // This avoids indefinite polling when engine/status is unavailable.
+        if (downloadsLastKnownActive) {
+          scheduleDownloadsPoll(2000);
+        } else {
+          stopDownloadsPolling();
+        }
+      } else if (result?.hasActiveDownloads) {
+        downloadsLastKnownActive = true;
+        scheduleDownloadsPoll(1000);
+      } else {
+        downloadsLastKnownActive = false;
+        // Zero idle requests: once there's nothing active, stop polling entirely.
+        stopDownloadsPolling();
+      }
+    } finally {
+      downloadsPollInFlight = false;
+    }
+  }
+
+  // Popup closes often; don't keep any timers around.
+  window.addEventListener('unload', () => stopDownloadsPolling());
 
   async function updateActiveDownloads() {
     if (!isDownloadPanelOpen()) {
@@ -1547,14 +1614,19 @@ ${isComplete && d.path ? `
         });
       });
 
-    } catch (e) {
-      setEngineConnectivity(false, { notify: false });
-      activeDownloadsSection.style.display = 'none';
-      if (completedDownloadsSection) completedDownloadsSection.style.display = 'none';
-      stopDownloadsPolling();
-    }
-  }
-
+	      return {
+	        hasActiveDownloads: activeList.length > 0,
+	        activeCount: activeList.length,
+	        historyCount: historyList.length
+	      };
+	    } catch (e) {
+	      setEngineConnectivity(false, { notify: false });
+	      activeDownloadsSection.style.display = 'none';
+	      if (completedDownloadsSection) completedDownloadsSection.style.display = 'none';
+	      stopDownloadsPolling();
+	      return { hasActiveDownloads: false, activeCount: 0, historyCount: 0, transientError: true };
+	    }
+	  }
   let advSortColumn = 'quality';
   let advSortDirection = 'desc';
   let advSubTab = 'video';
@@ -1748,14 +1820,14 @@ ${isComplete && d.path ? `
             alert('✅ Already downloaded!');
           } else if (response.renamed_old) {
             alert('⚠️ File already exists. Previous file was renamed (e.g., _old1) and new download started.');
-          } else {
-            btn.textContent = '✓';
-            btn.style.background = 'var(--accent-success)';
-            updateActiveDownloads();
-          }
-        });
-      });
-    });
+	          } else {
+	            btn.textContent = '✓';
+	            btn.style.background = 'var(--accent-success)';
+	            startDownloadsPolling({ immediate: true, optimisticActive: true });
+	          }
+	        });
+	      });
+	    });
 
     // Populate audio dropdowns
     const audioSelects = tableBody.querySelectorAll('.audio-select');

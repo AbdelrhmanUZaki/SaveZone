@@ -65,6 +65,8 @@
   let navigationRequestToken = 0;
   let pendingNavigationRetry = null;
   let streamRequestController = null;
+  let lastPersistedUserVolume = null;
+  let lastNativeVolumeIntentAt = 0;
 
   function abortActiveStreamRequest() {
     if (activeSession?.requestController) {
@@ -124,6 +126,19 @@
     return releasedSession;
   }
 
+  function ensureSessionForVideo(videoId, trigger = SESSION_TRIGGER.MANUAL_RETRY) {
+    if (!videoId) return null;
+    if (activeSession && activeSession.videoId === videoId) {
+      return activeSession;
+    }
+    clearPendingNavigationRetry();
+    releaseSession('session-bootstrap');
+    loadingVideoId = videoId;
+    const session = createSession(videoId, trigger);
+    updateSessionStatus(SESSION_STATUS.LOADING_STREAM);
+    return session;
+  }
+
   function logSessionError(reason, title, message, hint) {
     if (!activeSession) return;
     activeSession.startupError = {
@@ -173,6 +188,11 @@
     if (isEnabled) {
       // Force process to detect current video (may be new URL after toggle off/on)
       const videoId = getVideoId();
+      if (videoId) {
+        ensureSessionForVideo(videoId, SESSION_TRIGGER.MANUAL_RETRY);
+      }
+      // Keep extension volume aligned with current native video volume at toggle-on time.
+      syncVolumeFromNativeVideo(true);
       if (videoId && (videoId !== currentVideoId || loadingVideoId === videoId)) {
         processCurrentVideo(true, videoId);
         return;
@@ -231,6 +251,7 @@
       
       // Restore volume to native YouTube video before turning off
       const savedVol = audioElement ? audioElement.volume : 1;
+      const savedMuted = audioElement ? audioElement.muted : false;
       if (audioElement) {
         audioElement.pause();
         // Do NOT clear src yet, keep it for instant resumption
@@ -244,13 +265,31 @@
       // Unregister this tab from active audio tabs
       safeSend({ type: 'UNREGISTER_AUDIO_TAB' });
       
-      // Restore volume to native video
-      const nativePlayer = document.querySelector('video');
-      if (nativePlayer) {
-        nativePlayer.volume = savedVol;
-        nativePlayer.muted = audioElement ? audioElement.muted : false;
-      }
+      // Restore volume to native video and sync YouTube's own volume UI.
+      // Re-apply shortly after resume because YouTube can overwrite UI state during playVideo().
+      const restoreStartedAt = Date.now();
+      const reapplyNativeVolumeIfNeeded = () => {
+        if (isEnabled) return;
+        if (hasRecentNativeVolumeIntent(restoreStartedAt)) return;
+        if (isNativeVolumeStateSynced(savedVol, savedMuted)) return;
+        setNativePlayerVolumeState(savedVol, savedMuted);
+      };
+      setNativePlayerVolumeState(savedVol, savedMuted);
+      setTimeout(reapplyNativeVolumeIfNeeded, 120);
+      setTimeout(reapplyNativeVolumeIfNeeded, 400);
     }
+  }
+
+  function applyAudioModeState(enabled, source = 'unknown') {
+    const nextState = Boolean(enabled);
+    console.log(`[CONTENT] applyAudioModeState source=${source} enabled=${nextState}`);
+    sessionStorage.setItem('ytap_enabled', String(nextState));
+    handleStateChange(nextState);
+    if (typeof window._updateNativeToggle === 'function') {
+      window._updateNativeToggle(nextState);
+    }
+    safeSend({ type: 'STATE_CHANGED', enabled: nextState, source });
+    return nextState;
   }
 
   let isEnabledResolved = false;
@@ -271,6 +310,14 @@
       /* context invalidated or other synchronous error */ 
       return Promise.resolve(); 
     }
+  }
+
+  function persistUserVolume(volumePercent) {
+    if (!chrome.runtime?.id) return;
+    const normalized = Math.max(0, Math.min(100, Math.round(Number(volumePercent) || 0)));
+    if (lastPersistedUserVolume === normalized) return;
+    lastPersistedUserVolume = normalized;
+    chrome.storage.local.set({ userVolume: normalized });
   }
 
   function apiFetch(path, options = {}) {
@@ -424,40 +471,167 @@
 
   // ── Volume Sync: YouTube ↔ Extension ──────────────────
 
+  function getPrimaryNativeVideoElement() {
+    const candidates = Array.from(document.querySelectorAll('video')).filter((video) => {
+      if (!video) return false;
+      if (video.closest('#yt-audio-player-container')) return false;
+      return true;
+    });
+
+    if (candidates.length === 0) return null;
+
+    const scored = candidates.map((video) => {
+      const rect = video.getBoundingClientRect();
+      const area = Math.max(0, rect.width) * Math.max(0, rect.height);
+      const style = window.getComputedStyle(video);
+      const isVisible = area > 0 && style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0';
+      const isPlaying = !video.paused && !video.ended;
+
+      // Prefer actively playing and visible player, then larger on-screen area.
+      const score = (isPlaying ? 1_000_000 : 0) + (isVisible ? 100_000 : 0) + area;
+      return { video, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored[0].video || null;
+  }
+
+  function getNativeVolumeState() {
+    const moviePlayer = document.getElementById('movie_player');
+    if (moviePlayer && typeof moviePlayer.getVolume === 'function') {
+      const rawVolume = Number(moviePlayer.getVolume());
+      if (Number.isFinite(rawVolume)) {
+        const volume = Math.max(0, Math.min(100, rawVolume)) / 100;
+        const muted = typeof moviePlayer.isMuted === 'function'
+          ? Boolean(moviePlayer.isMuted())
+          : volume === 0;
+        return { volume, muted };
+      }
+    }
+
+    const nativePlayer = getPrimaryNativeVideoElement();
+    if (!nativePlayer) return null;
+    const volume = Math.max(0, Math.min(1, Number(nativePlayer.volume) || 0));
+    const muted = nativePlayer.muted || volume === 0;
+    return { volume, muted };
+  }
+
+  function isNativeVolumeStateSynced(volume, muted) {
+    const state = getNativeVolumeState();
+    if (!state) return false;
+    const targetVolume = Math.max(0, Math.min(1, Number(volume) || 0));
+    const targetMuted = Boolean(muted) || targetVolume === 0;
+    return state.muted === targetMuted && Math.abs(state.volume - targetVolume) < 0.02;
+  }
+
+  function hasRecentNativeVolumeIntent(sinceTs) {
+    return lastNativeVolumeIntentAt >= sinceTs;
+  }
+
+  function setNativePlayerVolumeState(volume, muted) {
+    const clampedVolume = Math.max(0, Math.min(1, Number(volume) || 0));
+    const shouldMute = Boolean(muted) || clampedVolume === 0;
+
+    // Apply in MAIN world so YouTube's own volume UI/slider updates reliably.
+    safeSend({
+      type: 'SET_NATIVE_VOLUME_UI',
+      volumePercent: Math.round(clampedVolume * 100),
+      muted: shouldMute
+    });
+
+    // Update YouTube player API first so its visible volume UI stays in sync.
+    const moviePlayer = document.getElementById('movie_player');
+    if (moviePlayer) {
+      if (typeof moviePlayer.setVolume === 'function') {
+        moviePlayer.setVolume(Math.round(clampedVolume * 100));
+      }
+      if (shouldMute && typeof moviePlayer.mute === 'function') {
+        moviePlayer.mute();
+      } else if (!shouldMute && typeof moviePlayer.unMute === 'function') {
+        moviePlayer.unMute();
+      }
+    }
+
+    // Keep raw media element aligned as a fallback for edge cases.
+    const nativePlayer = getPrimaryNativeVideoElement();
+    if (nativePlayer) {
+      nativePlayer.volume = clampedVolume;
+      nativePlayer.muted = shouldMute;
+    }
+  }
+
+  function syncVolumeFromNativeVideo(notifyPopup = true) {
+    const state = getNativeVolumeState();
+    if (!state) return;
+
+    const effectiveVolume = state.muted ? 0 : state.volume;
+    const volumePercent = Math.round(effectiveVolume * 100);
+    persistUserVolume(volumePercent);
+
+    if (audioElement) {
+      audioElement.volume = effectiveVolume;
+      audioElement.muted = state.muted;
+    }
+
+    const miniVol = document.getElementById('yt-volume');
+    if (miniVol) {
+      miniVol.value = volumePercent;
+      miniVol.style.setProperty('--vol-pct', volumePercent + '%');
+    }
+
+    const volOnIcon = document.querySelector('.ytap-volume-on-icon');
+    const volOffIcon = document.querySelector('.ytap-volume-off-icon');
+    if (volOnIcon) volOnIcon.style.display = state.muted ? 'none' : 'block';
+    if (volOffIcon) volOffIcon.style.display = state.muted ? 'block' : 'none';
+
+    if (notifyPopup) {
+      safeSend({
+        type: 'VOLUME_SYNCED_FROM_YT',
+        volume: volumePercent
+      });
+    }
+  }
+
+  function getEffectiveVolumePercent() {
+    if (audioElement) {
+      const vol = audioElement.muted ? 0 : audioElement.volume;
+      return Math.round(Math.max(0, Math.min(1, Number(vol) || 0)) * 100);
+    }
+    const state = getNativeVolumeState();
+    if (!state) return 100;
+    return Math.round((state.muted ? 0 : state.volume) * 100);
+  }
+
+  // Track explicit native-volume intent while audio mode is off, so delayed restores
+  // do not clobber user adjustments made right after disabling audio mode.
+  document.addEventListener('pointerdown', (e) => {
+    if (isEnabled) return;
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (!target.closest('.ytp-mute-button, .ytp-volume-panel, .ytp-volume-slider, .ytp-volume-area')) return;
+    lastNativeVolumeIntentAt = Date.now();
+  }, true);
+
+  document.addEventListener('keydown', (e) => {
+    if (isEnabled) return;
+    if (e.key === 'm' || e.key === 'M' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      lastNativeVolumeIntentAt = Date.now();
+    }
+  }, true);
+
   // Listen for YouTube native video volume changes (capture phase)
   // volumechange doesn't bubble, but capture phase still fires on document
   document.addEventListener('volumechange', (e) => {
     const video = e.target;
     if (video.tagName !== 'VIDEO') return;
-    if (!audioElement) return;
 
-    const vol = video.muted ? 0 : video.volume;
-
-    // Avoid feedback loop
-    if (!video.muted && Math.abs(video.volume - audioElement.volume) < 0.01) return;
-
-    audioElement.volume = vol;
-    audioElement.muted = video.muted;
-
-    // Sync mini player slider
-    const miniVol = document.getElementById('yt-volume');
-    if (miniVol) {
-      miniVol.value = Math.round(vol * 100);
-      miniVol.style.setProperty('--vol-pct', Math.round(vol * 100) + '%');
+    // Avoid feedback loop when already synced.
+    if (audioElement) {
+      const targetVolume = video.muted ? 0 : video.volume;
+      if (video.muted === audioElement.muted && Math.abs(targetVolume - audioElement.volume) < 0.01) return;
     }
 
-    // Sync mute button icons
-    const muted = video.muted || vol === 0;
-    const volOnIcon = document.querySelector('.ytap-volume-on-icon');
-    const volOffIcon = document.querySelector('.ytap-volume-off-icon');
-    if (volOnIcon) volOnIcon.style.display = muted ? 'none' : 'block';
-    if (volOffIcon) volOffIcon.style.display = muted ? 'block' : 'none';
-
-    // Notify popup to update slider
-    safeSend({
-      type: 'VOLUME_SYNCED_FROM_YT',
-      volume: Math.round(vol * 100)
-    });
+    syncVolumeFromNativeVideo(true);
   }, true); // capture phase
 
   // ── Native UI Injection: YouTube Action Bar ────────────
@@ -869,10 +1043,8 @@
     toggleBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const newState = !isEnabled;
-      sessionStorage.setItem('ytap_enabled', newState);
-      handleStateChange(newState);
-      safeSend({ type: 'STATE_CHANGED', enabled: newState });
+      const newState = applyAudioModeState(!isEnabled, 'native-toggle');
+      updateToggleIcon(newState);
     });
 
     // 2. Download Button - minimal icon
@@ -1039,15 +1211,54 @@
       window._updateNativeToggle(isEnabled);
     }
 
-    // Broadcast immediately to popup
+    // Broadcast immediately to popup with normalized progress values.
+    broadcastProgressUpdate();
+  }
+
+  function getProgressSnapshot() {
+    const fallbackDuration = Number(currentAudioInfo?.duration);
+    const rawDuration = audioElement && Number.isFinite(audioElement.duration)
+      ? Number(audioElement.duration)
+      : (Number.isFinite(fallbackDuration) ? fallbackDuration : 0);
+    const duration = rawDuration > 0 ? rawDuration : 0;
+
+    const rawCurrentTime = audioElement && Number.isFinite(audioElement.currentTime)
+      ? Number(audioElement.currentTime)
+      : 0;
+    const currentTime = duration > 0
+      ? Math.max(0, Math.min(rawCurrentTime, duration))
+      : Math.max(0, rawCurrentTime);
+    const position = duration > 0 ? (currentTime / duration) : 0;
+
+    return { currentTime, duration, position };
+  }
+
+  function renderMiniplayerProgress(progress) {
+    const fill = document.querySelector('.ytap-progress-fill');
+    const compactProgress = document.querySelector('.ytap-compact-progress');
+    const timeCurrent = document.querySelector('.ytap-time-current');
+    const timeTotal = document.querySelector('.ytap-time-total');
+    const pct = Math.max(0, Math.min(100, progress.position * 100));
+
+    if (fill) fill.style.width = pct + '%';
+    if (compactProgress) compactProgress.style.width = pct + '%';
+    if (timeCurrent) timeCurrent.textContent = formatTimeShort(progress.currentTime);
+    if (timeTotal && progress.duration > 0) {
+      timeTotal.textContent = formatTimeShort(progress.duration);
+    }
+  }
+
+  function broadcastProgressUpdate(progress = null) {
+    const snapshot = progress || getProgressSnapshot();
     safeSend({
       type: 'PROGRESS_UPDATED',
-      videoId: currentVideoId,
-      isLoading: isLoading,
-      position: audioElement && audioElement.duration ? (audioElement.currentTime / audioElement.duration) : 0,
-      currentTime: audioElement ? audioElement.currentTime : 0,
-      duration: audioElement ? audioElement.duration : 0
+      videoId: currentVideoId || getVideoId(),
+      currentTime: snapshot.currentTime,
+      duration: snapshot.duration,
+      position: snapshot.position,
+      isLoading: isLoading
     });
+    return snapshot;
   }
 
   // ── Audio Mode Overlay ────────────────────────────────────────────────────
@@ -2347,6 +2558,8 @@
     if (typeof window._updateMiniplayerToggle === 'function') {
       window._updateMiniplayerToggle(isEnabled);
     }
+    // Ensure range visual fill (--vol-pct) is initialized to the real current volume.
+    syncVolumeFromNativeVideo(false);
     syncPlaybackSpeedControls();
     
     return playerContainer;
@@ -2646,6 +2859,7 @@
     if (!audioElement) {
       audioElement = new Audio();
       // Do NOT set crossOrigin — it triggers CORS preflight that many YouTube CDN nodes reject
+      syncVolumeFromNativeVideo(true);
 
       const sessionToken = loadToken;
       const sessionVideoId = loadedVideoId;
@@ -2708,63 +2922,29 @@
 
       audioElement.addEventListener('timeupdate', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
-        // Update mini player progress bar
-        if (audioElement.duration) {
-          const pct = (audioElement.currentTime / audioElement.duration) * 100;
-          const fill = document.querySelector('.ytap-progress-fill');
-          const thumb = document.querySelector('.ytap-progress-thumb');
-          const timeCurrent = document.querySelector('.ytap-time-current');
-          const timeTotal = document.querySelector('.ytap-time-total');
-          if (fill) fill.style.width = pct + '%';
-          if (timeCurrent) timeCurrent.textContent = formatTimeShort(audioElement.currentTime);
-          if (timeTotal) timeTotal.textContent = formatTimeShort(audioElement.duration);
-        }
+        const progress = getProgressSnapshot();
+        renderMiniplayerProgress(progress);
 
         // Always track position regardless of isEnabled, so we can hand it off when toggling
-        lastKnownAudioTime = audioElement.currentTime;
-        if (!isEnabled) return;
-        const delta = audioElement.currentTime - lastHeartbeatTime;
+        lastKnownAudioTime = progress.currentTime;
+        const delta = progress.currentTime - lastHeartbeatTime;
 
-        // If it's a big jump (seeking) or negative (scrubbing back),
-        // just sync up without recording bandwidth/time.
-        if (delta < 0 || delta > 2) {
-          lastHeartbeatTime = audioElement.currentTime;
-          return;
-        }
+        if (isEnabled) {
+          // If it's a big jump (seeking) or negative (scrubbing back),
+          // sync the heartbeat anchor without recording bandwidth/time.
+          if (delta < 0 || delta > 2) {
+            lastHeartbeatTime = progress.currentTime;
+          } else if (delta >= 1) { // Normal playback increment
+            safeSend({
+              type: 'HEARTBEAT',
+              seconds: Math.floor(delta),
+              bitrate: streamData.bitrate
+            });
 
-        if (delta >= 1) { // Normal playback increment
-          safeSend({
-            type: 'HEARTBEAT',
-            seconds: Math.floor(delta),
-            bitrate: streamData.bitrate
-          });
-
-          lastHeartbeatTime = audioElement.currentTime;
+            lastHeartbeatTime = progress.currentTime;
+          }
         }
-
-        // Update progress bar and elapsed time
-        const progressFill = document.querySelector('.ytap-progress-fill');
-        const compactProgress = document.querySelector('.ytap-compact-progress');
-        const currentTimeEl = document.querySelector('.ytap-time-current');
-        if (progressFill && audioElement.duration) {
-          progressFill.style.width = (audioElement.currentTime / audioElement.duration * 100) + '%';
-        }
-        if (compactProgress && audioElement.duration) {
-          compactProgress.style.width = (audioElement.currentTime / audioElement.duration * 100) + '%';
-        }
-        if (currentTimeEl && audioElement.duration) {
-          currentTimeEl.textContent = formatTimeShort(audioElement.currentTime);
-        }
-
-        // Broadcast progress to popup
-        safeSend({
-          type: 'PROGRESS_UPDATED',
-          videoId: currentVideoId,
-          currentTime: audioElement.currentTime,
-          duration: audioElement.duration,
-          position: audioElement.duration ? audioElement.currentTime / audioElement.duration : 0,
-          isLoading: isLoading
-        });
+        broadcastProgressUpdate(progress);
 
       });
 
@@ -2872,7 +3052,11 @@
     console.log(`[SaveZone:DEBUG] processCurrentVideo called: forceReload=${forceReload}, explicitVideoId=${explicitVideoId}, isEnabledResolved=${isEnabledResolved}, isEnabled=${isEnabled}, currentStreamState=${activeSession?.streamRequestState}`);
     
     // Guard: capture session ID at start, check if still valid before proceeding
-    const initialSessionId = activeSession?.sessionId;
+    let initialSessionId = activeSession?.sessionId;
+    if (!initialSessionId && isEnabledResolved && isEnabled) {
+      const session = ensureSessionForVideo(explicitVideoId || getVideoId(), SESSION_TRIGGER.MANUAL_RETRY);
+      initialSessionId = session?.sessionId;
+    }
     if (!initialSessionId) {
       console.log('[SaveZone:DEBUG] processCurrentVideo: no active session, returning');
       return;
@@ -3106,12 +3290,8 @@
         audioElement.volume = vol;
         audioElement.muted = false;
       }
-      // Sync to native YouTube video
-      const nativePlayer = document.querySelector('video');
-      if (nativePlayer) {
-        nativePlayer.volume = vol;
-        nativePlayer.muted = false;
-      }
+      // Sync to native YouTube video and its visible volume UI.
+      setNativePlayerVolumeState(vol, false);
       // Sync mini player slider so it matches the popup
       const miniVolSlider = document.getElementById('yt-volume');
       if (miniVolSlider) {
@@ -3204,11 +3384,23 @@
       }
       sendResponse({ success: true });
       return true;
+    } else if (message.type === 'TOGGLE_FROM_POPUP') {
+      const desiredEnabled = Boolean(message.enabled);
+      if (desiredEnabled !== isEnabled) {
+        const nativeToggleBtn = document.getElementById('ytap-native-toggle');
+        if (nativeToggleBtn && typeof nativeToggleBtn.click === 'function') {
+          nativeToggleBtn.click();
+        } else {
+          applyAudioModeState(desiredEnabled, 'popup-toggle-fallback');
+        }
+      } else if (typeof window._updateNativeToggle === 'function') {
+        window._updateNativeToggle(desiredEnabled);
+      }
+      sendResponse({ success: true });
+      return true;
     } else if (message.type === 'STATE_CHANGED') {
       console.log('[CONTENT] STATE_CHANGED received:', message.enabled);
-      sessionStorage.setItem('ytap_enabled', message.enabled);
-      handleStateChange(message.enabled);
-      if (typeof window._updateNativeToggle === 'function') window._updateNativeToggle(message.enabled);
+      applyAudioModeState(message.enabled, 'popup-toggle');
       sendResponse({ success: true });
       return true;
     } else if (message.type === 'GET_STATUS') {
@@ -3222,7 +3414,8 @@
         videoId: currentVideoId,
         isLoading: isLoading,
         isEnabled: isEnabled,
-        currentSpeed: playbackSpeed
+        currentSpeed: playbackSpeed,
+        volume: getEffectiveVolumePercent()
       };
       console.log('Sending status response to popup:', response);
       sendResponse(response);
