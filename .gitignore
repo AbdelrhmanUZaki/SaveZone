@@ -16,6 +16,9 @@ __pycache__/
 # ui-ux-pro-max-skill (separate repo, not included)
 ui-ux-pro-max-skill/
 
+# Scratch/experimental scripts
+scratch/
+
 # Logs
 *.log
 engine.log
