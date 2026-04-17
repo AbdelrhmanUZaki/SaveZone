@@ -10,7 +10,7 @@ SaveZone is a Chrome (Chromium) extension that:
 
 Key features:
 - In-page controls on YouTube (quick toggle + download button)
-- Per-tab audio mode (keep normal video in other tabs)
+- Global default mode (Audio ON/OFF) with per-tab override
 - Audio player overlay (play/pause, seek, speed, volume)
 - Download manager (audio-only or video; basic + advanced format selection)
 - Merge video + audio formats into a single file when needed (FFmpeg via local engine)
@@ -70,6 +70,12 @@ Offline/locked-down machines:
 
 - Open a YouTube video
 - Use the extension UI / in-page controls to enable audio-only mode
+- `Global Extension Enable` sets the default mode for newly opened tabs
+- The main popup toggle and in-page toggle are per-tab controls and can override global mode for that tab only
+- Changing global mode does not force-change currently open tabs
+- If global mode is ON, per-tab toggle is ON by default (unless that tab has a manual override)
+- Example: set global ON, then turn one tab OFF to watch video normally in that tab only
+- Example: set global OFF, then turn one tab ON to enable audio mode only in that tab
 - Use the download UI to fetch audio/video formats
 
 ---
