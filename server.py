@@ -525,10 +525,16 @@ async def start_download(
                 ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
 
             with _downloads_lock:
-                if ACTIVE_DOWNLOADS[dl_id].get("action") not in ["paused", "cancelled"]:
-                    final_path = get_download_final_path(dl_id, safe_filename, video_id)
+                should_finalize = ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in ["paused", "cancelled"]
+
+            if should_finalize:
+                # Resolve the final output path outside the lock to avoid nested lock acquisition.
+                final_path = get_download_final_path(dl_id, safe_filename, video_id)
+                final_size = final_path.stat().st_size if final_path.exists() else 0
+
+            with _downloads_lock:
+                if ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in ["paused", "cancelled"]:
                     ACTIVE_DOWNLOADS[dl_id]["path"] = str(final_path)
-                    final_size = final_path.stat().st_size if final_path.exists() else ACTIVE_DOWNLOADS[dl_id].get("totalBytes", 0)
                     ACTIVE_DOWNLOADS[dl_id].update(
                         {
                             "percent": 100,
@@ -647,10 +653,16 @@ async def resume_download(dl_id: str, x_savezone_auth: str | None = Header(defau
                 ydl.download([f"https://www.youtube.com/watch?v={download['req_video_id']}"])
 
             with _downloads_lock:
-                if ACTIVE_DOWNLOADS[dl_id].get("action") not in ["paused", "cancelled"]:
-                    final_path = get_download_final_path(dl_id, download["req_filename"], download["req_video_id"])
+                should_finalize = ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in ["paused", "cancelled"]
+
+            if should_finalize:
+                # Resolve the final output path outside the lock to avoid nested lock acquisition.
+                final_path = get_download_final_path(dl_id, download["req_filename"], download["req_video_id"])
+                final_size = final_path.stat().st_size if final_path.exists() else 0
+
+            with _downloads_lock:
+                if ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in ["paused", "cancelled"]:
                     ACTIVE_DOWNLOADS[dl_id]["path"] = str(final_path)
-                    final_size = final_path.stat().st_size if final_path.exists() else 0
                     ACTIVE_DOWNLOADS[dl_id].update(
                         {
                             "percent": 100,
