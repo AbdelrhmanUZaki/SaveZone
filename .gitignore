@@ -19,3 +19,14 @@ ui-ux-pro-max-skill/
 # Logs
 *.log
 engine.log
+
+# Runtime artifacts
+engine.pid
+engine.alert
+
+# Test artifacts
+.pytest_cache/
+
+# Tooling caches / generated
+.ruff_cache/
+.opencode/
