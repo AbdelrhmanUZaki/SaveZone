@@ -58,10 +58,14 @@ def ensure_basename_filename(filename: str) -> str:
         raise HTTPException(status_code=400, detail="Filename is required")
 
     if Path(candidate).name != candidate:
-        raise HTTPException(status_code=400, detail="Filename must not contain directories")
+        raise HTTPException(
+            status_code=400, detail="Filename must not contain directories"
+        )
 
     if "/" in candidate or "\\" in candidate:
-        raise HTTPException(status_code=400, detail="Filename must not contain path separators")
+        raise HTTPException(
+            status_code=400, detail="Filename must not contain path separators"
+        )
 
     return candidate
 
@@ -71,7 +75,9 @@ def ensure_within_save_path(path_value: str | Path) -> Path:
     try:
         candidate.relative_to(SAVE_PATH)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Path escapes the save directory") from exc
+        raise HTTPException(
+            status_code=400, detail="Path escapes the save directory"
+        ) from exc
     return candidate
 
 
@@ -108,14 +114,20 @@ def record_download_output(dl_id: str, filename: str | None) -> None:
         ACTIVE_DOWNLOADS[dl_id]["name"] = resolved.name
 
 
-def get_download_final_path(dl_id: str, fallback_filename: str | None, video_id: str) -> Path:
+def get_download_final_path(
+    dl_id: str, fallback_filename: str | None, video_id: str
+) -> Path:
     with _downloads_lock:
         tracked_path = ACTIVE_DOWNLOADS.get(dl_id, {}).get("path")
 
     if tracked_path:
         return Path(tracked_path).resolve()
 
-    fallback_name = ensure_basename_filename(fallback_filename) if fallback_filename else f"{video_id}.mp4"
+    fallback_name = (
+        ensure_basename_filename(fallback_filename)
+        if fallback_filename
+        else f"{video_id}.mp4"
+    )
     return (SAVE_PATH / fallback_name).resolve()
 
 
@@ -139,13 +151,17 @@ async def ping():
 
 
 @app.get("/formats/{video_id}")
-async def get_formats(video_id: str, x_savezone_auth: str | None = Header(default=None)):
+async def get_formats(
+    video_id: str, x_savezone_auth: str | None = Header(default=None)
+):
     require_auth(x_savezone_auth)
     video_id = sanitize_video_id(video_id)
 
     try:
         with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
-            info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+            info = ydl.extract_info(
+                f"https://www.youtube.com/watch?v={video_id}", download=False
+            )
 
             all_formats: list = info.get("formats") or []
             audio_formats: list = []
@@ -203,20 +219,28 @@ async def get_formats(video_id: str, x_savezone_auth: str | None = Header(defaul
                             "vcodec": vcodec,
                             "codec_rank": video_codec_rank(vcodec),
                             "has_audio": bool(acodec and acodec != "none"),
-                            "quality_label": f"{height}p" + (f" {fps}fps" if fps else ""),
+                            "quality_label": f"{height}p"
+                            + (f" {fps}fps" if fps else ""),
                         }
                     )
 
-            audio_formats = sorted(audio_formats, key=lambda item: item["abr"], reverse=True)
+            audio_formats = sorted(
+                audio_formats, key=lambda item: item["abr"], reverse=True
+            )
             video_formats = sorted(
-                video_formats, key=lambda item: (item["height"], item["fps"] or 0), reverse=True
+                video_formats,
+                key=lambda item: (item["height"], item["fps"] or 0),
+                reverse=True,
             )
 
             def dedupe_audio(formats: list[dict]) -> list[dict]:
                 seen: dict[int, dict] = {}
                 for fmt in formats:
                     bucket = round(fmt["abr"] / 32) * 32
-                    if bucket not in seen or fmt["codec_rank"] < seen[bucket]["codec_rank"]:
+                    if (
+                        bucket not in seen
+                        or fmt["codec_rank"] < seen[bucket]["codec_rank"]
+                    ):
                         seen[bucket] = fmt
                 return sorted(seen.values(), key=lambda item: item["abr"], reverse=True)
 
@@ -230,9 +254,13 @@ async def get_formats(video_id: str, x_savezone_auth: str | None = Header(defaul
                         existing = seen[height]
                         if fmt["codec_rank"] < existing["codec_rank"]:
                             seen[height] = fmt
-                        elif fmt["codec_rank"] == existing["codec_rank"] and (fmt["fps"] or 0) > (existing["fps"] or 0):
+                        elif fmt["codec_rank"] == existing["codec_rank"] and (
+                            fmt["fps"] or 0
+                        ) > (existing["fps"] or 0):
                             seen[height] = fmt
-                return sorted(seen.values(), key=lambda item: item["height"], reverse=True)
+                return sorted(
+                    seen.values(), key=lambda item: item["height"], reverse=True
+                )
 
             return {
                 "title": info.get("title", "YouTube Video"),
@@ -263,7 +291,9 @@ async def get_downloads_status(x_savezone_auth: str | None = Header(default=None
             excess = len(historical_keys) - 20
             for key, _ in historical_keys[:excess]:
                 del ACTIVE_DOWNLOADS[key]
-                active_list = [download for download in active_list if download.get("id") != key]
+                active_list = [
+                    download for download in active_list if download.get("id") != key
+                ]
 
     return {"downloads": active_list}
 
@@ -301,7 +331,9 @@ async def reveal_file(path: str, x_savezone_auth: str | None = Header(default=No
     if not target_path.exists():
         raise HTTPException(status_code=404, detail="File not found")
     if not is_tracked_completed_path(target_path):
-        raise HTTPException(status_code=403, detail="Path is not a tracked completed download")
+        raise HTTPException(
+            status_code=403, detail="Path is not a tracked completed download"
+        )
 
     folder = target_path.parent
     if os.name == "nt":
@@ -320,7 +352,9 @@ async def get_save_path(x_savezone_auth: str | None = Header(default=None)):
 
 
 @app.post("/settings/save_path")
-async def set_save_path(body: SavePathRequest, x_savezone_auth: str | None = Header(default=None)):
+async def set_save_path(
+    body: SavePathRequest, x_savezone_auth: str | None = Header(default=None)
+):
     require_auth(x_savezone_auth)
     global SAVE_PATH
 
@@ -339,7 +373,9 @@ async def set_save_path(body: SavePathRequest, x_savezone_auth: str | None = Hea
 
 
 @app.get("/check_file_exists")
-async def check_file_exists(filename: str, x_savezone_auth: str | None = Header(default=None)):
+async def check_file_exists(
+    filename: str, x_savezone_auth: str | None = Header(default=None)
+):
     require_auth(x_savezone_auth)
 
     safe_filename = ensure_basename_filename(filename)
@@ -392,7 +428,9 @@ async def start_download(
                 except OSError:
                     counter += 1
                     if counter > 100:
-                        raise HTTPException(status_code=500, detail="Could not find available filename")
+                        raise HTTPException(
+                            status_code=500, detail="Could not find available filename"
+                        )
 
     is_merged = ("+" in format_id or "bestaudio" in format_id) if format_id else False
     dl_entry = {
@@ -445,11 +483,17 @@ async def start_download(
         record_download_output(dl_id, data.get("filename"))
 
         if data["status"] == "downloading":
-            total_bytes = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
+            total_bytes = (
+                data.get("total_bytes") or data.get("total_bytes_estimate") or 0
+            )
             downloaded = data.get("downloaded_bytes", 0)
-            percent = round((downloaded / total_bytes) * 100, 1) if total_bytes > 0 else 0
+            percent = (
+                round((downloaded / total_bytes) * 100, 1) if total_bytes > 0 else 0
+            )
             raw_speed = data.get("_speed_str", "0 B/s")
-            clean_speed = re.sub(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])", "", raw_speed).strip()
+            clean_speed = re.sub(
+                r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])", "", raw_speed
+            ).strip()
 
             with _downloads_lock:
                 is_merged_check = ACTIVE_DOWNLOADS[dl_id].get("is_merged", False)
@@ -478,7 +522,9 @@ async def start_download(
                 stream_num = ACTIVE_DOWNLOADS[dl_id].get("_stream_count", 1)
                 if is_merged_now:
                     if stream_num == 1:
-                        ACTIVE_DOWNLOADS[dl_id]["name"] = "Video done - waiting for audio..."
+                        ACTIVE_DOWNLOADS[dl_id]["name"] = (
+                            "Video done - waiting for audio..."
+                        )
                         ACTIVE_DOWNLOADS[dl_id]["speed"] = "1/3 Complete"
                         ACTIVE_DOWNLOADS[dl_id]["_stream_count"] = stream_num + 1
                     else:
@@ -494,13 +540,17 @@ async def start_download(
 
         elif data["status"] == "error":
             with _downloads_lock:
-                ACTIVE_DOWNLOADS[dl_id].update({"state": "error", "completedTime": time.time()})
+                ACTIVE_DOWNLOADS[dl_id].update(
+                    {"state": "error", "completedTime": time.time()}
+                )
 
     def postprocessor_hook(data: dict) -> None:
         if data["status"] == "started":
             with _downloads_lock:
                 if data.get("postprocessor") == "Merger":
-                    ACTIVE_DOWNLOADS[dl_id].update({"speed": "Merging Video + Audio..."})
+                    ACTIVE_DOWNLOADS[dl_id].update(
+                        {"speed": "Merging Video + Audio..."}
+                    )
                 else:
                     ACTIVE_DOWNLOADS[dl_id].update({"speed": "Finalizing..."})
 
@@ -510,7 +560,7 @@ async def start_download(
             **get_ydl_common_opts(),
             "format": fmt,
             "outtmpl": str(SAVE_PATH / "%(title)s.%(ext)s"),
-            "quiet": False,
+            "quiet": True,
             "progress_hooks": [progress_hook],
             "postprocessor_hooks": [postprocessor_hook],
             "merge_output_format": "mp4",
@@ -525,7 +575,10 @@ async def start_download(
                 ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
 
             with _downloads_lock:
-                should_finalize = ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in ["paused", "cancelled"]
+                should_finalize = ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in [
+                    "paused",
+                    "cancelled",
+                ]
 
             if should_finalize:
                 # Resolve the final output path outside the lock to avoid nested lock acquisition.
@@ -533,7 +586,10 @@ async def start_download(
                 final_size = final_path.stat().st_size if final_path.exists() else 0
 
             with _downloads_lock:
-                if ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in ["paused", "cancelled"]:
+                if ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in [
+                    "paused",
+                    "cancelled",
+                ]:
                     ACTIVE_DOWNLOADS[dl_id]["path"] = str(final_path)
                     ACTIVE_DOWNLOADS[dl_id].update(
                         {
@@ -548,16 +604,28 @@ async def start_download(
         except ValueError as exc:
             if str(exc) != "User Halted":
                 with _downloads_lock:
-                    ACTIVE_DOWNLOADS[dl_id].update({"state": "error", "error": str(exc), "completedTime": time.time()})
+                    ACTIVE_DOWNLOADS[dl_id].update(
+                        {
+                            "state": "error",
+                            "error": str(exc),
+                            "completedTime": time.time(),
+                        }
+                    )
         except Exception as exc:
             with _downloads_lock:
-                ACTIVE_DOWNLOADS[dl_id].update({"state": "error", "error": str(exc), "completedTime": time.time()})
+                ACTIVE_DOWNLOADS[dl_id].update(
+                    {"state": "error", "error": str(exc), "completedTime": time.time()}
+                )
         finally:
             with _downloads_lock:
                 if ACTIVE_DOWNLOADS[dl_id].get("action") == "paused":
-                    ACTIVE_DOWNLOADS[dl_id].update({"state": "paused", "speed": "Paused"})
+                    ACTIVE_DOWNLOADS[dl_id].update(
+                        {"state": "paused", "speed": "Paused"}
+                    )
                 elif ACTIVE_DOWNLOADS[dl_id].get("action") == "cancelled":
-                    ACTIVE_DOWNLOADS[dl_id].update({"state": "cancelled", "completedTime": time.time()})
+                    ACTIVE_DOWNLOADS[dl_id].update(
+                        {"state": "cancelled", "completedTime": time.time()}
+                    )
                     tmp = ACTIVE_DOWNLOADS[dl_id].get("tmpfilename")
                     if tmp and os.path.exists(tmp):
                         try:
@@ -570,11 +638,16 @@ async def start_download(
 
 
 @app.get("/downloads/{dl_id}/pause")
-async def pause_download(dl_id: str, x_savezone_auth: str | None = Header(default=None)):
+async def pause_download(
+    dl_id: str, x_savezone_auth: str | None = Header(default=None)
+):
     require_auth(x_savezone_auth)
 
     with _downloads_lock:
-        if dl_id in ACTIVE_DOWNLOADS and ACTIVE_DOWNLOADS[dl_id]["state"] == "in_progress":
+        if (
+            dl_id in ACTIVE_DOWNLOADS
+            and ACTIVE_DOWNLOADS[dl_id]["state"] == "in_progress"
+        ):
             ACTIVE_DOWNLOADS[dl_id]["action"] = "paused"
             ACTIVE_DOWNLOADS[dl_id]["state"] = "paused"
             return {"status": "success"}
@@ -582,11 +655,16 @@ async def pause_download(dl_id: str, x_savezone_auth: str | None = Header(defaul
 
 
 @app.get("/downloads/{dl_id}/resume")
-async def resume_download(dl_id: str, x_savezone_auth: str | None = Header(default=None)):
+async def resume_download(
+    dl_id: str, x_savezone_auth: str | None = Header(default=None)
+):
     require_auth(x_savezone_auth)
 
     with _downloads_lock:
-        if dl_id not in ACTIVE_DOWNLOADS or ACTIVE_DOWNLOADS[dl_id]["state"] not in ["paused", "error"]:
+        if dl_id not in ACTIVE_DOWNLOADS or ACTIVE_DOWNLOADS[dl_id]["state"] not in [
+            "paused",
+            "error",
+        ]:
             raise HTTPException(status_code=400, detail="Invalid download or state")
 
         download = ACTIVE_DOWNLOADS[dl_id].copy()
@@ -601,11 +679,17 @@ async def resume_download(dl_id: str, x_savezone_auth: str | None = Header(defau
         record_download_output(dl_id, data.get("filename"))
 
         if data["status"] == "downloading":
-            total_bytes = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
+            total_bytes = (
+                data.get("total_bytes") or data.get("total_bytes_estimate") or 0
+            )
             downloaded = data.get("downloaded_bytes", 0)
-            percent = round((downloaded / total_bytes) * 100, 1) if total_bytes > 0 else 0
+            percent = (
+                round((downloaded / total_bytes) * 100, 1) if total_bytes > 0 else 0
+            )
             raw_speed = data.get("_speed_str", "0 B/s")
-            clean_speed = re.sub(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])", "", raw_speed).strip()
+            clean_speed = re.sub(
+                r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])", "", raw_speed
+            ).strip()
             with _downloads_lock:
                 ACTIVE_DOWNLOADS[dl_id].update(
                     {
@@ -620,22 +704,31 @@ async def resume_download(dl_id: str, x_savezone_auth: str | None = Header(defau
         elif data["status"] == "finished":
             record_download_output(dl_id, data.get("filename"))
             with _downloads_lock:
-                ACTIVE_DOWNLOADS[dl_id].update({"percent": 100, "speed": "Finalizing stream chunk..."})
+                ACTIVE_DOWNLOADS[dl_id].update(
+                    {"percent": 100, "speed": "Finalizing stream chunk..."}
+                )
         elif data["status"] == "error":
             with _downloads_lock:
-                ACTIVE_DOWNLOADS[dl_id].update({"state": "error", "completedTime": time.time()})
+                ACTIVE_DOWNLOADS[dl_id].update(
+                    {"state": "error", "completedTime": time.time()}
+                )
 
     def postprocessor_hook(data: dict) -> None:
         if data["status"] == "started":
             with _downloads_lock:
                 if data.get("postprocessor") == "Merger":
-                    ACTIVE_DOWNLOADS[dl_id].update({"speed": "Merging Audio & Video..."})
+                    ACTIVE_DOWNLOADS[dl_id].update(
+                        {"speed": "Merging Audio & Video..."}
+                    )
                 else:
                     ACTIVE_DOWNLOADS[dl_id].update({"speed": "Post-processing..."})
 
     def download_task_resume() -> None:
         fmt = download["req_format_id"] if download["req_format_id"] else "best"
-        outtmpl = download["req_filename"] or f"YouTube_Video_{download['req_video_id']}.%(ext)s"
+        outtmpl = (
+            download["req_filename"]
+            or f"YouTube_Video_{download['req_video_id']}.%(ext)s"
+        )
         if download["req_filename"]:
             base, _ext = os.path.splitext(download["req_filename"])
             outtmpl = f"{base}.%(ext)s"
@@ -650,18 +743,28 @@ async def resume_download(dl_id: str, x_savezone_auth: str | None = Header(defau
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:  # type: ignore[arg-type]
-                ydl.download([f"https://www.youtube.com/watch?v={download['req_video_id']}"])
+                ydl.download(
+                    [f"https://www.youtube.com/watch?v={download['req_video_id']}"]
+                )
 
             with _downloads_lock:
-                should_finalize = ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in ["paused", "cancelled"]
+                should_finalize = ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in [
+                    "paused",
+                    "cancelled",
+                ]
 
             if should_finalize:
                 # Resolve the final output path outside the lock to avoid nested lock acquisition.
-                final_path = get_download_final_path(dl_id, download["req_filename"], download["req_video_id"])
+                final_path = get_download_final_path(
+                    dl_id, download["req_filename"], download["req_video_id"]
+                )
                 final_size = final_path.stat().st_size if final_path.exists() else 0
 
             with _downloads_lock:
-                if ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in ["paused", "cancelled"]:
+                if ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in [
+                    "paused",
+                    "cancelled",
+                ]:
                     ACTIVE_DOWNLOADS[dl_id]["path"] = str(final_path)
                     ACTIVE_DOWNLOADS[dl_id].update(
                         {
@@ -676,16 +779,28 @@ async def resume_download(dl_id: str, x_savezone_auth: str | None = Header(defau
         except ValueError as exc:
             if str(exc) != "User Halted":
                 with _downloads_lock:
-                    ACTIVE_DOWNLOADS[dl_id].update({"state": "error", "error": str(exc), "completedTime": time.time()})
+                    ACTIVE_DOWNLOADS[dl_id].update(
+                        {
+                            "state": "error",
+                            "error": str(exc),
+                            "completedTime": time.time(),
+                        }
+                    )
         except Exception as exc:
             with _downloads_lock:
-                ACTIVE_DOWNLOADS[dl_id].update({"state": "error", "error": str(exc), "completedTime": time.time()})
+                ACTIVE_DOWNLOADS[dl_id].update(
+                    {"state": "error", "error": str(exc), "completedTime": time.time()}
+                )
         finally:
             with _downloads_lock:
                 if ACTIVE_DOWNLOADS[dl_id].get("action") == "paused":
-                    ACTIVE_DOWNLOADS[dl_id].update({"state": "paused", "speed": "Paused"})
+                    ACTIVE_DOWNLOADS[dl_id].update(
+                        {"state": "paused", "speed": "Paused"}
+                    )
                 elif ACTIVE_DOWNLOADS[dl_id].get("action") == "cancelled":
-                    ACTIVE_DOWNLOADS[dl_id].update({"state": "cancelled", "completedTime": time.time()})
+                    ACTIVE_DOWNLOADS[dl_id].update(
+                        {"state": "cancelled", "completedTime": time.time()}
+                    )
                     tmp = ACTIVE_DOWNLOADS[dl_id].get("tmpfilename")
                     if tmp and os.path.exists(tmp):
                         try:
@@ -698,7 +813,9 @@ async def resume_download(dl_id: str, x_savezone_auth: str | None = Header(defau
 
 
 @app.get("/downloads/{dl_id}/cancel")
-async def cancel_download(dl_id: str, x_savezone_auth: str | None = Header(default=None)):
+async def cancel_download(
+    dl_id: str, x_savezone_auth: str | None = Header(default=None)
+):
     require_auth(x_savezone_auth)
 
     with _downloads_lock:
@@ -729,7 +846,9 @@ async def get_stream(
 
     try:
         with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
-            info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+            info = ydl.extract_info(
+                f"https://www.youtube.com/watch?v={video_id}", download=False
+            )
 
             all_formats: list = info.get("formats") or []
             audio_formats: list = []
@@ -746,16 +865,28 @@ async def get_stream(
                         }
                     )
 
-            audio_formats = sorted(audio_formats, key=lambda item: item["abr"], reverse=True)
+            audio_formats = sorted(
+                audio_formats, key=lambda item: item["abr"], reverse=True
+            )
             chosen = None
 
             if format_id and format_id != "null":
-                chosen = next((fmt for fmt in audio_formats if fmt["format_id"] == format_id), None)
+                chosen = next(
+                    (fmt for fmt in audio_formats if fmt["format_id"] == format_id),
+                    None,
+                )
                 if not chosen:
                     if format_id in {"bestaudio", "high"}:
                         chosen = audio_formats[0] if audio_formats else None
                     elif format_id == "medium":
-                        chosen = next((fmt for fmt in audio_formats if (fmt.get("abr") or 0) <= 160), audio_formats[0] if audio_formats else None)
+                        chosen = next(
+                            (
+                                fmt
+                                for fmt in audio_formats
+                                if (fmt.get("abr") or 0) <= 160
+                            ),
+                            audio_formats[0] if audio_formats else None,
+                        )
                     elif format_id == "low":
                         chosen = audio_formats[-1] if audio_formats else None
 
