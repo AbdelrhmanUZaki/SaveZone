@@ -1412,9 +1412,14 @@ document.addEventListener('DOMContentLoaded', () => {
   let downloadsPollTimer = null;
   let downloadsPollInFlight = false;
   let downloadsLastKnownActive = false;
+  let downloadsOptimisticChecksRemaining = 0;
+  // Startup grace for newly started downloads: yt-dlp may take several seconds
+  // before /downloads/status first reports an active job.
+  const DOWNLOADS_OPTIMISTIC_MAX_CHECKS = 15;
 
   function stopDownloadsPolling() {
     downloadsPollEnabled = false;
+    downloadsOptimisticChecksRemaining = 0;
     if (downloadsPollTimer) {
       clearTimeout(downloadsPollTimer);
       downloadsPollTimer = null;
@@ -1430,6 +1435,7 @@ document.addEventListener('DOMContentLoaded', () => {
   function startDownloadsPolling({ immediate = false, optimisticActive = false } = {}) {
     downloadsPollEnabled = true;
     if (optimisticActive) downloadsLastKnownActive = true;
+    downloadsOptimisticChecksRemaining = optimisticActive ? DOWNLOADS_OPTIMISTIC_MAX_CHECKS : 0;
     scheduleDownloadsPoll(immediate ? 0 : 1000);
   }
 
@@ -1441,6 +1447,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const result = await updateActiveDownloads();
       if (!downloadsPollEnabled) return;
       if (result?.transientError) {
+        if (downloadsOptimisticChecksRemaining > 0) {
+          downloadsOptimisticChecksRemaining -= 1;
+          scheduleDownloadsPoll(1200);
+          return;
+        }
         // Retry only when we previously confirmed active downloads.
         // This avoids indefinite polling when engine/status is unavailable.
         if (downloadsLastKnownActive) {
@@ -1450,8 +1461,15 @@ document.addEventListener('DOMContentLoaded', () => {
         }
       } else if (result?.hasActiveDownloads) {
         downloadsLastKnownActive = true;
+        downloadsOptimisticChecksRemaining = 0;
         scheduleDownloadsPoll(1000);
       } else {
+        if (downloadsOptimisticChecksRemaining > 0) {
+          downloadsOptimisticChecksRemaining -= 1;
+          // Give the engine a short grace window to register a just-started download.
+          scheduleDownloadsPoll(900);
+          return;
+        }
         downloadsLastKnownActive = false;
         // Zero idle requests: once there's nothing active, stop polling entirely.
         stopDownloadsPolling();
@@ -1552,7 +1570,7 @@ ${isComplete && d.path ? `
       if (activeList.length > 0) {
         activeDownloadsSection.style.display = 'block';
         activeDownloadsList.innerHTML = buildActiveHtml(activeList);
-        scheduleDownloadsPolling();
+        scheduleDownloadsPoll(1000);
       } else {
         activeDownloadsSection.style.display = 'none';
         activeDownloadsList.innerHTML = '';
@@ -1619,14 +1637,13 @@ ${isComplete && d.path ? `
 	        activeCount: activeList.length,
 	        historyCount: historyList.length
 	      };
-	    } catch (e) {
-	      setEngineConnectivity(false, { notify: false });
-	      activeDownloadsSection.style.display = 'none';
-	      if (completedDownloadsSection) completedDownloadsSection.style.display = 'none';
-	      stopDownloadsPolling();
-	      return { hasActiveDownloads: false, activeCount: 0, historyCount: 0, transientError: true };
-	    }
-	  }
+		    } catch (e) {
+		      setEngineConnectivity(false, { notify: false });
+		      activeDownloadsSection.style.display = 'none';
+		      if (completedDownloadsSection) completedDownloadsSection.style.display = 'none';
+		      return { hasActiveDownloads: false, activeCount: 0, historyCount: 0, transientError: true };
+		    }
+		  }
   let advSortColumn = 'quality';
   let advSortDirection = 'desc';
   let advSubTab = 'video';
