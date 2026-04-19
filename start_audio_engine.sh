@@ -496,4 +496,5 @@ echo "------------------------------------------"
 echo ""
 
 # Run uvicorn directly - Ctrl+C kills everything naturally
-exec "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app --host 127.0.0.1 --port 8000 --access-log
+# Keep terminal output quiet by default (no per-request access logs).
+exec "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app --host 127.0.0.1 --port 8000 --no-access-log

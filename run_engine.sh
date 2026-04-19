@@ -237,19 +237,26 @@ start_server() {
     start_time=$(date +%s)
     
     cd "$PROJECT_DIR"
+
+    # Default to quiet logs: don't print a line for every request.
+    # Set ACCESS_LOG=1 to re-enable access logs for debugging.
+    local access_log_flag="--no-access-log"
+    if [[ "${ACCESS_LOG:-0}" == "1" ]]; then
+        access_log_flag="--access-log"
+    fi
     
     if [[ -x "$PROJECT_DIR/.venv/bin/python" ]]; then
         "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app \
             --host "$SERVER_HOST" \
             --port "$SERVER_PORT" \
-            --access-log \
+            $access_log_flag \
             >> "$LOG_FILE" 2>&1 &
     else
         if command -v uv >/dev/null 2>&1; then
             uv run --project "$PROJECT_DIR" uvicorn server:app \
                 --host "$SERVER_HOST" \
                 --port "$SERVER_PORT" \
-                --access-log \
+                $access_log_flag \
                 >> "$LOG_FILE" 2>&1 &
         else
             log_error "No runnable environment found (missing .venv and uv)"

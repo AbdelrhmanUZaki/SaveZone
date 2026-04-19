@@ -132,10 +132,22 @@ def get_download_final_path(
 
 
 def get_ydl_common_opts() -> dict:
+    class _NullYdlLogger:
+        def debug(self, _msg: str) -> None:
+            return
+
+        def warning(self, _msg: str) -> None:
+            return
+
+        def error(self, _msg: str) -> None:
+            return
+
     return {
         "ffmpeg_location": FFMPEG_PATH,
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,
+        "logger": _NullYdlLogger(),
         "noplaylist": True,
         "nocheckcertificate": True,
         "user_agent": (

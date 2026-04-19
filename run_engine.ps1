@@ -195,7 +195,11 @@ function Start-ServerProcess {
     
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = "cmd.exe"
-    $psi.Arguments = "/c `"$uvicornPath`" server:app --host `"$ServerHost`" --port $ServerPort --access-log >> `"$LogFile`" 2>&1"
+    # Default to quiet logs: don't print a line for every request.
+    # Set ACCESS_LOG=1 to re-enable access logs for debugging.
+    $accessLogFlag = "--no-access-log"
+    if ($env:ACCESS_LOG -eq "1") { $accessLogFlag = "--access-log" }
+    $psi.Arguments = "/c `"$uvicornPath`" server:app --host `"$ServerHost`" --port $ServerPort $accessLogFlag >> `"$LogFile`" 2>&1"
     $psi.WorkingDirectory = $ProjectDir
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
