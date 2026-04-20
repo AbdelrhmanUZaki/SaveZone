@@ -34,3 +34,4 @@ engine.lock
 # Tooling caches / generated
 .ruff_cache/
 .opencode/
+.token-savior-cache.json
