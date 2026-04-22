@@ -19,7 +19,7 @@
   let yOffset = 0;
   let initialX = 0;
   let initialY = 0;
-  
+
   // Retry tracking for bad internet handling
   const MAX_RETRIES = 5;
   const BASE_RETRY_DELAY = 2000;
@@ -28,8 +28,8 @@
   const MAX_RECONNECT_ATTEMPTS = 5;
   const API_BASE = 'http://127.0.0.1:8000';
   const API_AUTH_TOKEN = 'savezone-local-2026';
-  
-  const PLAYBACK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2', '3'];
+
+  const PLAYBACK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2', '2.25', '2.5', '2.75', '3'];
 
   const SESSION_STATUS = {
     DETECTING: 'detecting',
@@ -175,7 +175,7 @@
   function handleStateChange(enabled) {
     console.log('[CONTENT] Applying state change:', enabled);
     isEnabled = enabled;
-    
+
     // Update power UI (miniplayer)
     if (typeof window._updateMiniplayerPower === 'function') {
       window._updateMiniplayerPower(isEnabled);
@@ -248,7 +248,7 @@
       const resumeTime = lastKnownAudioTime > 0
         ? lastKnownAudioTime
         : (audioElement ? audioElement.currentTime : 0);
-      
+
       // Restore volume to native YouTube video before turning off
       const savedVol = audioElement ? audioElement.volume : 1;
       const savedMuted = audioElement ? audioElement.muted : false;
@@ -256,15 +256,15 @@
         audioElement.pause();
         // Do NOT clear src yet, keep it for instant resumption
       }
-      
+
       if (playerContainer) playerContainer.style.display = 'none';
-      
+
       // Remove block and seek native player to exact audio position
       removeAggressiveBlock(resumeTime);
-      
+
       // Unregister this tab from active audio tabs
       safeSend({ type: 'UNREGISTER_AUDIO_TAB' });
-      
+
       // Restore volume to native video and sync YouTube's own volume UI.
       // Re-apply shortly after resume because YouTube can overwrite UI state during playVideo().
       const restoreStartedAt = Date.now();
@@ -299,16 +299,16 @@
   // Silently send message, ignore extension context invalidated errors
   // (happens when extension is reloaded while old content scripts are still active)
   function safeSend(msg) {
-    try { 
+    try {
       // In MV3, this returns a Promise. In some environments it might return undefined.
       const p = chrome.runtime.sendMessage(msg);
       if (p && typeof p.catch === 'function') {
         return p;
       }
       return Promise.resolve();
-    } catch (e) { 
-      /* context invalidated or other synchronous error */ 
-      return Promise.resolve(); 
+    } catch (e) {
+      /* context invalidated or other synchronous error */
+      return Promise.resolve();
     }
   }
 
@@ -346,11 +346,11 @@
     const loadingMatches = loadingVideoId === videoId;
     const currentMatches = getVideoId() === videoId;
     const result = sessionMatches && tokenMatches && loadingMatches && currentMatches;
-    
+
     if (!result) {
       console.log(`[SaveZone:DEBUG] isCurrentNavigation FALSE: session=${hasSession}/${sessionMatches}, token=${tokenMatches}(${token} vs ${navigationRequestToken}), loading=${loadingMatches}(${loadingVideoId} vs ${videoId}), current=${currentMatches}(${getVideoId()} vs ${videoId})`);
     }
-    
+
     if (!activeSession || activeSession.sessionId !== sessionId) {
       console.log(`[SaveZone:DEBUG] isCurrentNavigation: no activeSession or session mismatch`);
       return false;
@@ -467,6 +467,45 @@
   function restoreAutoplay() {
     // Just reads the value — actual autoplay control is in initAudioPlayer
     chrome.storage.local.get(['autoplayEnabled'], () => { /* stored */ });
+  }
+
+  function applyRTL(enabled) {
+    const rtlStyle = document.getElementById('yt-rtl-style');
+    if (enabled) {
+      if (!rtlStyle) {
+        const style = document.createElement('style');
+        style.id = 'yt-rtl-style';
+        style.textContent = `
+          h1 yt-formatted-string,
+          #title yt-formatted-string,
+          .ytd-video-primary-info-renderer yt-formatted-string,
+          yt-formatted-string.style-scope.ytd-video-primary-info-renderer,
+          yt-formatted-string#text.style-scope.ytd-video-primary-info-renderer {
+            unicode-bidi: plaintext !important;
+            text-align: start !important;
+            direction: unset !important;
+          }
+          #channel-name a,
+          #channel-name yt-formatted-string,
+          #upload-info yt-formatted-string,
+          #owner yt-formatted-string {
+            unicode-bidi: plaintext !important;
+            text-align: start !important;
+          }
+        `;
+        document.head.appendChild(style);
+      }
+    } else if (rtlStyle) {
+      rtlStyle.remove();
+    }
+  }
+
+  function restoreRTL() {
+    chrome.storage.local.get(['rtlTitleEnabled'], (result) => {
+      if (chrome.runtime?.id) {
+        applyRTL(result.rtlTitleEnabled !== false);
+      }
+    });
   }
 
   // ── Volume Sync: YouTube ↔ Extension ──────────────────
@@ -637,9 +676,9 @@
   // ── Native UI Injection: YouTube Action Bar ────────────
 
   function isVideoPage() {
-    return window.location.pathname === '/watch' || 
-           window.location.pathname.startsWith('/shorts/') ||
-           window.location.pathname.startsWith('/embed/');
+    return window.location.pathname === '/watch' ||
+      window.location.pathname.startsWith('/shorts/') ||
+      window.location.pathname.startsWith('/embed/');
   }
 
   function syncNativeButtonState() {
@@ -947,21 +986,21 @@
     if (!isVideoPage()) return;
     ensureNativeButtonsStyles();
     syncNativeButtonState();
-    
+
     const existingWrappers = Array.from(document.querySelectorAll('.ytap-native-wrapper'));
     const existingWrapper = existingWrappers[0] || null;
     if (existingWrappers.length > 1) {
       // If YouTube swapped DOM and we reinjected, keep one and clean up duplicates.
       for (const extra of existingWrappers.slice(1)) extra.remove();
     }
-    
+
     // On first load, wait for document to be ready. 
     // On SPA navigation, it will already be 'complete'.
     if (document.readyState !== 'complete' && retryCount === 0) {
       window.addEventListener('load', () => injectNativeButtons(0, requestId), { once: true });
       return;
     }
-    
+
     const mount = findNativeButtonMount();
     const foundSelector = mount.selector;
 
@@ -1009,7 +1048,7 @@
       }
       return;
     }
-    
+
     // Create wrapper (CSS handles visuals; JS only ensures we mount correctly)
     const wrapper = document.createElement('div');
     wrapper.className = 'ytap-native-wrapper';
@@ -1021,7 +1060,7 @@
     toggleBtn.type = 'button';
     toggleBtn.setAttribute('aria-label', 'Toggle SaveZone Audio Mode');
     toggleBtn.title = 'Toggle SaveZone Audio Mode';
-    
+
     const updateToggleIcon = (enabled) => {
       toggleBtn.dataset.enabled = enabled ? 'true' : 'false';
       toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
@@ -1031,13 +1070,13 @@
         </svg>
       ` : `
 	        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-	          ${enabled ? 
-	            '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>' :
-	            '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>'
-	          }
+	          ${enabled ?
+        '<path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>' :
+        '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>'
+      }
 	        </svg>
 	      `;
-		    };
+    };
 
     updateToggleIcon(isEnabled);
     toggleBtn.addEventListener('click', (e) => {
@@ -1073,15 +1112,15 @@
 
     wrapper.appendChild(toggleBtn);
     wrapper.appendChild(downloadBtn);
-    
+
     mountNativeButtons(wrapper, mount);
-    
+
     console.log('[SaveZone] Buttons injected between video and title');
-    
+
     // Mark as injected to prevent re-injection
     nativeButtonsInjected = true;
     clearPendingButtonRetry();
-    
+
     // Keep active icon in sync
     window._updateNativeToggle = updateToggleIcon;
   }
@@ -1134,7 +1173,7 @@
   function doHandleNewVideo() {
     if (!isVideoPage()) return;
     syncNativeButtonState();
-    
+
     const newVideoId = getVideoId();
     if (!newVideoId) return;
     if (newVideoId === loadingVideoId) {
@@ -1148,12 +1187,12 @@
       return;
     }
     if (newVideoId === currentVideoId && document.querySelector('.ytp-native-wrapper')) return;
-    
+
     // Set loadingVideoId EARLY to prevent race condition with yt-navigate-finish events
     // that fire multiple times during SPA navigation. This must happen before
     // invalidateNavigationRequest() so subsequent events will hit the early return above.
     loadingVideoId = newVideoId;
-    
+
     invalidateNavigationRequest();
     streamRetryCount = 0;
     reconnectAttempts = 0;
@@ -1161,16 +1200,16 @@
     currentAudioInfo = null;
     clearPendingButtonRetry();
     buttonInjectionRequestId += 1;
-    
+
     if (audioElement) {
       audioElement.pause();
     }
     cleanupNavigationArtifacts();
-    
+
     const session = createSession(newVideoId, SESSION_TRIGGER.SIDEBAR);
     console.log(`[SaveZone:DEBUG] doHandleNewVideo created session=${session.sessionId}, calling processCurrentVideo`);
     updateSessionStatus(SESSION_STATUS.LOADING_STREAM);
-    
+
     ensureNativeButtons(buttonInjectionRequestId);
     const result = processCurrentVideo(true, newVideoId);
     console.log(`[SaveZone:DEBUG] processCurrentVideo returned: ${result}`);
@@ -1198,14 +1237,14 @@
   function setIsLoading(state) {
     if (isLoading === state) return;
     isLoading = state;
-    
+
     // Update miniplayer
     const player = document.querySelector('.yt-audio-player');
     if (player) {
       if (isLoading) player.classList.add('is-loading');
       else player.classList.remove('is-loading');
     }
-    
+
     // Update native bar button
     if (typeof window._updateNativeToggle === 'function') {
       window._updateNativeToggle(isEnabled);
@@ -1491,7 +1530,7 @@
     if (!chrome.runtime?.id) return;
     const globalEnabled = result.extensionEnabled === true;
     const tabOverride = sessionStorage.getItem('ytap_enabled');
-    
+
     if (tabOverride !== null) {
       isEnabled = (tabOverride === 'true');
     } else {
@@ -1512,9 +1551,11 @@
       currentOverlayStyle = result.overlayStyle;
     }
     isEnabledResolved = true;
+    restoreFocusMode();
+    restoreAutoplay();
+    restoreRTL();
+
     if (isEnabled) {
-      restoreFocusMode();
-      restoreAutoplay();
       // Apply aggressive block immediately to show overlay on first visit
       const videoId = getVideoId();
       if (videoId) {
@@ -1547,7 +1588,7 @@
     if (normalOverlay) normalOverlay.remove();
 
     const hqdefaultUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-    
+
     // We need to wait for the YouTube player to actually exist before we can attach to it
     const tryShow = (retryCount = 0) => {
       // Stop retrying if state not resolved, disabled, or we navigated to a different video
@@ -1565,16 +1606,16 @@
       if (currentOverlayStyle === 'thumbnail') {
         const img = new Image();
         let resolved = false;
-        
+
         const resolve = (url) => {
           if (resolved) return;
           if (!isEnabled || !isOverlayTargetActive()) return;
-          
+
           resolved = true;
           if (document.getElementById('yt-audio-overlay')) return;
           showOverlayWithStyle(videoId, currentOverlayStyle, url);
         };
-        
+
         img.onload = () => {
           if (img.naturalWidth >= 600) {
             resolve(`https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`);
@@ -1584,7 +1625,7 @@
         };
         img.onerror = () => resolve(hqdefaultUrl);
         img.src = `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
-        
+
         // Fallback retry
         if (retryCount < 10) {
           setTimeout(() => {
@@ -1596,7 +1637,7 @@
       } else {
         // For non-thumbnail styles, show immediately
         showOverlayWithStyle(videoId, currentOverlayStyle);
-        
+
         // Retry logic for non-thumbnail styles too
         if (retryCount < 10) {
           setTimeout(() => {
@@ -1614,7 +1655,7 @@
   function showOverlayWithStyle(videoId, style, thumbUrl) {
     const overlay = document.createElement('div');
     overlay.id = 'yt-audio-overlay';
-    
+
     const renderer = overlayStyles[style] || overlayStyles.thumbnail;
     overlay.innerHTML = renderer(videoId, thumbUrl);
 
@@ -1644,13 +1685,13 @@
     // Remove any existing error overlay first
     const existingError = document.getElementById('yt-audio-error-overlay');
     if (existingError) existingError.remove();
-    
+
     // Always apply aggressive block FIRST to ensure video stays hidden
     applyAggressiveBlock();
-    
+
     const playerEl = document.querySelector('#movie_player, .html5-video-container, ytd-player');
     if (!playerEl) return; // Block applied but no overlay UI yet
-    
+
     const errorOverlay = document.createElement('div');
     errorOverlay.id = 'yt-audio-error-overlay';
     errorOverlay.innerHTML = `
@@ -1767,9 +1808,9 @@
         </div>
       </div>
     `;
-    
+
     playerEl.appendChild(errorOverlay);
-    
+
     const retryBtn = document.getElementById('yt-error-retry-btn');
     if (retryBtn) {
       retryBtn.addEventListener('click', () => {
@@ -1828,35 +1869,8 @@
     const nativePlayer = document.querySelector('video');
     if (nativePlayer) nativePlayer.pause();
 
-    // Apply RTL fix if enabled
-    if (chrome.runtime?.id) {
-      chrome.storage.local.get(['rtlTitleEnabled'], (result) => {
-        if (!chrome.runtime?.id) return;
-        if (result.rtlTitleEnabled !== false && !document.getElementById('yt-rtl-style')) {
-          const rtlStyle = document.createElement('style');
-          rtlStyle.id = 'yt-rtl-style';
-          rtlStyle.textContent = `
-            h1 yt-formatted-string,
-            #title yt-formatted-string,
-            .ytd-video-primary-info-renderer yt-formatted-string,
-            yt-formatted-string.style-scope.ytd-video-primary-info-renderer,
-            yt-formatted-string#text.style-scope.ytd-video-primary-info-renderer {
-              unicode-bidi: plaintext !important;
-              text-align: start !important;
-              direction: unset !important;
-            }
-            #channel-name a,
-            #channel-name yt-formatted-string,
-            #upload-info yt-formatted-string,
-            #owner yt-formatted-string {
-              unicode-bidi: plaintext !important;
-              text-align: start !important;
-            }
-          `;
-          document.head.appendChild(rtlStyle);
-        }
-      });
-    }
+    // Apply RTL fix if enabled (handled by restoreRTL now, but keep for state sync)
+    restoreRTL();
   }
 
   function removeAggressiveBlock(resumeTime = null) {
@@ -1868,7 +1882,7 @@
         type: 'SEEK_NATIVE_PLAYER',
         time: resumeTime
       });
-      
+
       const fallback = () => {
         // Fallback: direct DOM manipulation
         const style = document.getElementById('yt-audio-block-style');
@@ -1901,14 +1915,14 @@
   document.addEventListener('play', (e) => {
     if (e.target.tagName !== 'VIDEO') return;
     if (e.target.closest('#yt-audio-player-container')) return; // Don't block our mini player
-    
+
     // Block ALL video play until extension state is resolved
     if (!isEnabledResolved) {
       e.preventDefault();
       e.target.pause();
       return;
     }
-    
+
     // Once resolved, block if extension is enabled
     if (isEnabled) {
       e.preventDefault();
@@ -2553,7 +2567,7 @@
     }
 
     attachPlayerEvents();
-    
+
     // Initialize toggle UI to match current state
     if (typeof window._updateMiniplayerToggle === 'function') {
       window._updateMiniplayerToggle(isEnabled);
@@ -2561,7 +2575,7 @@
     // Ensure range visual fill (--vol-pct) is initialized to the real current volume.
     syncVolumeFromNativeVideo(false);
     syncPlaybackSpeedControls();
-    
+
     return playerContainer;
   }
 
@@ -2651,7 +2665,7 @@
       initialX = currentX;
       initialY = currentY;
       isDragging = false;
-      
+
       // Persist position
       if (chrome.runtime?.id) {
         chrome.storage.local.set({ miniplayerPos: { x: xOffset, y: yOffset } });
@@ -2808,16 +2822,16 @@
   function isAdShowing() {
     const moviePlayer = document.getElementById('movie_player');
     if (!moviePlayer) return false;
-    
+
     // In Brave, ad-related classes might persist even after ads are blocked
     // Only return true if we have strong evidence of actual ad playback
     const adOverlay = document.querySelector('.ytp-ad-player-overlay, .ytp-ad-text, .ad-showing');
     if (!adOverlay) return false;
-    
+
     // Additional check: verify the ad overlay is actually visible/present
     const isVisible = adOverlay.offsetParent !== null || adOverlay.style.display !== 'none';
     if (!isVisible) return false;
-    
+
     return true;
   }
 
@@ -3030,7 +3044,7 @@
       formats: streamData.formats,
       currentFormatId: streamData.currentFormatId
     });
-    
+
     // Register this tab as having active audio
     safeSend({
       type: 'REGISTER_AUDIO_TAB',
@@ -3050,7 +3064,7 @@
   async function processCurrentVideo(forceReload = false, explicitVideoId = null) {
     audioPlayInitiated = false;
     console.log(`[SaveZone:DEBUG] processCurrentVideo called: forceReload=${forceReload}, explicitVideoId=${explicitVideoId}, isEnabledResolved=${isEnabledResolved}, isEnabled=${isEnabled}, currentStreamState=${activeSession?.streamRequestState}`);
-    
+
     // Guard: capture session ID at start, check if still valid before proceeding
     let initialSessionId = activeSession?.sessionId;
     if (!initialSessionId && isEnabledResolved && isEnabled) {
@@ -3061,7 +3075,7 @@
       console.log('[SaveZone:DEBUG] processCurrentVideo: no active session, returning');
       return;
     }
-    
+
     if (!isEnabledResolved) {
       console.log('[SaveZone:DEBUG] processCurrentVideo: isEnabledResolved=false, scheduling retry');
       setTimeout(() => processCurrentVideo(forceReload, explicitVideoId), 50);
@@ -3074,7 +3088,7 @@
     }
 
     const videoId = explicitVideoId || getVideoId();
-    
+
     console.log(`[SaveZone:DEBUG] processCurrentVideo: videoId=${videoId}`);
 
     if (!videoId) {
@@ -3100,13 +3114,13 @@
     }
 
     const token = navigationRequestToken;
-    
+
     // Guard: if a stream fetch is already in flight for THIS session, don't start another
     if (activeSession?.streamRequestState === SESSION_STREAM_STATE.IN_FLIGHT) {
       console.log(`[SaveZone:DEBUG] processCurrentVideo: stream already in flight (state=${activeSession.streamRequestState}), returning`);
       return;
     }
-    
+
     loadingVideoId = videoId;
     setSessionStreamState(SESSION_STREAM_STATE.IN_FLIGHT);
     console.log(`[SaveZone:DEBUG] processCurrentVideo: set streamState=IN_FLIGHT, sessionId=${activeSession?.sessionId}`);
@@ -3157,10 +3171,10 @@
     console.log(`[SaveZone:DEBUG] Awaiting chrome.storage.local.get for session ${initialSessionId}`);
     const prefs = await chrome.storage.local.get('preferredFormatId');
     console.log(`[SaveZone:DEBUG] Storage prefs loaded: ${JSON.stringify(prefs)}`);
-    
+
     const isNavValid = isCurrentNavigation(token, videoId, initialSessionId);
     console.log(`[SaveZone:DEBUG] After storage get, isCurrentNavigation=${isNavValid}, chrome.runtime?.id=${!!chrome.runtime?.id}`);
-    
+
     if (!isNavValid || !chrome.runtime?.id) {
       console.log(`[SaveZone:DEBUG] Navigation invalid or no runtime, returning. isNavValid=${isNavValid}, hasRuntime=${!!chrome.runtime?.id}`);
       if (activeSession?.sessionId === initialSessionId) {
@@ -3197,7 +3211,7 @@
       activeSession.requestController = null;
       return;
     }
-    
+
     console.log(`[SaveZone:DEBUG] Checking abort state: requestController=${!!activeSession.requestController}, aborted=${activeSession.requestController?.signal.aborted}`);
     if (activeSession.requestController?.signal.aborted) {
       console.log(`[SaveZone:Stream:${token}] Request aborted | videoId=${videoId}`);
@@ -3257,7 +3271,7 @@
     }
   }
 
-  
+
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.type === 'PLAY') {
@@ -3311,34 +3325,7 @@
       sendResponse({ success: true });
       return true;
     } else if (message.type === 'SET_RTL_ENABLED') {
-      const rtlStyle = document.getElementById('yt-rtl-style');
-      if (message.enabled) {
-        if (!rtlStyle) {
-          const style = document.createElement('style');
-          style.id = 'yt-rtl-style';
-          style.textContent = `
-            h1 yt-formatted-string,
-            #title yt-formatted-string,
-            .ytd-video-primary-info-renderer yt-formatted-string,
-            yt-formatted-string.style-scope.ytd-video-primary-info-renderer,
-            yt-formatted-string#text.style-scope.ytd-video-primary-info-renderer {
-              unicode-bidi: plaintext !important;
-              text-align: start !important;
-              direction: unset !important;
-            }
-            #channel-name a,
-            #channel-name yt-formatted-string,
-            #upload-info yt-formatted-string,
-            #owner yt-formatted-string {
-              unicode-bidi: plaintext !important;
-              text-align: start !important;
-            }
-          `;
-          document.head.appendChild(style);
-        }
-      } else if (rtlStyle) {
-        rtlStyle.remove();
-      }
+      applyRTL(message.enabled);
       sendResponse({ success: true });
       return true;
     } else if (message.type === 'SET_FOCUS_SETTING') {
@@ -3455,6 +3442,15 @@
         const player = document.querySelector('.yt-audio-player');
         if (player) player.classList.toggle('light-mode', isLight);
       }
+      if (changes.rtlTitleEnabled) {
+        applyRTL(changes.rtlTitleEnabled.newValue !== false);
+      }
+      const focusKeys = ['hideComments', 'hideSidebar', 'hideEndScreen', 'hideShorts'];
+      focusKeys.forEach(key => {
+        if (changes[key]) {
+          applyFocusStyles(key, changes[key].newValue === true);
+        }
+      });
     });
   }
 })();
