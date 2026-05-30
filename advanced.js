@@ -5,7 +5,7 @@ let videoTitle = 'YouTube Video';
 let videoId = null;
 let sortColumn = 'quality';
 let sortDirection = 'desc';
-const API_BASE = 'http://127.0.0.1:8000';
+const API_BASE = 'http://127.0.0.1:18743';
 const API_AUTH_TOKEN = 'savezone-local-2026';
 
 function apiFetch(path, options = {}) {

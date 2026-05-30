@@ -15,8 +15,8 @@
   "host_permissions": [
     "*://*.youtube.com/*",
     "*://*.googlevideo.com/*",
-    "http://127.0.0.1:8000/*",
-    "http://localhost:8000/*"
+    "http://127.0.0.1:18743/*",
+    "http://localhost:18743/*"
   ],
   "action": {
     "default_popup": "popup.html",

@@ -26,7 +26,7 @@
   let streamRetryCount = 0;
   let reconnectAttempts = 0;
   const MAX_RECONNECT_ATTEMPTS = 5;
-  const API_BASE = 'http://127.0.0.1:8000';
+  const API_BASE = 'http://127.0.0.1:18743';
   const API_AUTH_TOKEN = 'savezone-local-2026';
 
   const PLAYBACK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2', '2.25', '2.5', '2.75', '3'];
