@@ -15,6 +15,9 @@ set -o pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$SCRIPT_DIR"
 
+# Prevent Python from writing __pycache__ directories
+export PYTHONDONTWRITEBYTECODE=1
+
 HEALTH_CHECK_INTERVAL=30
 HEALTH_CHECK_TIMEOUT=5
 MAX_RESTARTS_PER_HOUR=5
@@ -475,7 +478,7 @@ Environment Variables:
   HEALTH_CHECK_INTERVAL    Seconds between health checks (default: 30)
   HEALTH_CHECK_TIMEOUT     Seconds to wait for ping response (default: 5)
   MAX_RESTARTS_PER_HOUR    Max restarts before giving up (default: 5)
-  SERVER_PORT              Server port (default: 8000)
+  SERVER_PORT              Server port (default: 18743)
   SERVER_HOST              Server host (default: 127.0.0.1)
   DEBUG                    Set to 1 for debug logging
 

@@ -21,6 +21,9 @@ param(
 
 # ── Configuration ────────────────────────────────────────────────────────────────
 
+# Prevent Python from writing __pycache__ directories
+$env:PYTHONDONTWRITEBYTECODE = "1"
+
 $Script:HealthCheckInterval = 30
 $Script:HealthCheckTimeout = 5
 $Script:MaxRestartsPerHour = 5
