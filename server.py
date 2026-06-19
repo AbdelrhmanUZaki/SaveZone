@@ -111,7 +111,6 @@ def record_download_output(dl_id: str, filename: str | None) -> None:
         if dl_id not in ACTIVE_DOWNLOADS:
             return
         ACTIVE_DOWNLOADS[dl_id]["path"] = str(resolved)
-        ACTIVE_DOWNLOADS[dl_id]["name"] = resolved.name
 
 
 def get_download_final_path(
@@ -462,6 +461,7 @@ async def start_download(
         "req_format_id": format_id,
         "req_filename": safe_filename,
         "is_merged": is_merged,
+        "phase": None,
         "_stream_count": 1,
     }
 
@@ -512,9 +512,9 @@ async def start_download(
                 if is_merged_check:
                     stream_num = ACTIVE_DOWNLOADS[dl_id].get("_stream_count", 1)
                     if stream_num == 1:
-                        ACTIVE_DOWNLOADS[dl_id]["name"] = "1/3 Downloading video..."
+                        ACTIVE_DOWNLOADS[dl_id]["phase"] = "1/3 Downloading video..."
                     elif stream_num == 2:
-                        ACTIVE_DOWNLOADS[dl_id]["name"] = "2/3 Downloading audio..."
+                        ACTIVE_DOWNLOADS[dl_id]["phase"] = "2/3 Downloading audio..."
 
                 ACTIVE_DOWNLOADS[dl_id].update(
                     {
@@ -534,13 +534,13 @@ async def start_download(
                 stream_num = ACTIVE_DOWNLOADS[dl_id].get("_stream_count", 1)
                 if is_merged_now:
                     if stream_num == 1:
-                        ACTIVE_DOWNLOADS[dl_id]["name"] = (
+                        ACTIVE_DOWNLOADS[dl_id]["phase"] = (
                             "Video done - waiting for audio..."
                         )
                         ACTIVE_DOWNLOADS[dl_id]["speed"] = "1/3 Complete"
                         ACTIVE_DOWNLOADS[dl_id]["_stream_count"] = stream_num + 1
                     else:
-                        ACTIVE_DOWNLOADS[dl_id]["name"] = "3/3 Audio done - merging..."
+                        ACTIVE_DOWNLOADS[dl_id]["phase"] = "3/3 Audio done - merging..."
                         time.sleep(1)
 
                 total_bytes = ACTIVE_DOWNLOADS[dl_id].get("totalBytes") or 0
