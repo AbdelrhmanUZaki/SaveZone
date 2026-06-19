@@ -1,3 +1,9 @@
+const DEBUG = false;
+const _console = console;
+function debugLog(...args) {
+  if (DEBUG) _console.log(...args);
+}
+
 let currentAudioInfo = null;
 let isPlaying = false;
 let displaySavedBytes = 0;
@@ -527,7 +533,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const isEnabled = masterToggleInput.checked;
-    console.log('[POPUP] Toggle extension (TAB-SPECIFIC):', isEnabled);
+    debugLog('[POPUP] Toggle extension (TAB-SPECIFIC):', isEnabled);
     // Route through native in-page toggle path for exact behavior parity.
     sendToActiveTab({ type: 'TOGGLE_FROM_POPUP', enabled: isEnabled });
     updateUI();
@@ -540,7 +546,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const globalInput = globalToggle.querySelector('input');
     globalInput?.addEventListener('change', () => {
       const isEnabled = globalInput.checked;
-      console.log('[POPUP] Toggle extension (GLOBAL):', isEnabled);
+      debugLog('[POPUP] Toggle extension (GLOBAL):', isEnabled);
       // Global toggle updates the default for future tabs only.
       // It should not force-change currently open tabs.
       chrome.storage.local.set({ extensionEnabled: isEnabled });
@@ -960,7 +966,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (opacitySlider) {
     opacitySlider.addEventListener('input', () => {
       const val = parseFloat(opacitySlider.value);
-      console.log('[POPUP] Setting opacity:', val);
+      debugLog('[POPUP] Setting opacity:', val);
       chrome.storage.local.set({ miniplayerOpacity: val });
       sendToActiveTab({ type: 'SET_OPACITY', opacity: val });
     });
@@ -1125,25 +1131,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     try {
-      console.log('[Download] Fetching formats for:', videoId);
+      debugLog('[Download] Fetching formats for:', videoId);
 
       const cacheKey = `yt_formats_v5_${videoId}`;
       const cached = await chrome.storage.local.get(cacheKey);
       let data;
 
       if (cached && cached[cacheKey]) {
-        console.log('[Download] Using cached formats');
+        debugLog('[Download] Using cached formats');
         data = cached[cacheKey];
       } else {
         const res = await apiFetch(`/formats/${videoId}`);
-        console.log('[Download] Response status:', res.status);
+        debugLog('[Download] Response status:', res.status);
         if (!res.ok) {
           const errText = await res.text();
-          console.log('[Download] Error response:', errText);
+          debugLog('[Download] Error response:', errText);
           throw new Error('Failed to fetch formats');
         }
         data = await res.json();
-        console.log('[Download] Got formats:', data);
+        debugLog('[Download] Got formats:', data);
 
         // Optional: limit cache size by clearing old keys if there are many, but storing one is fine.
         await chrome.storage.local.set({ [cacheKey]: data });

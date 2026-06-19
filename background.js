@@ -4,6 +4,12 @@
  * unrelated YouTube tabs navigate.
  */
 
+const DEBUG = false;
+const _console = console;
+function debugLog(...args) {
+  if (DEBUG) _console.log(...args);
+}
+
 const API_BASE = 'http://127.0.0.1:18743';
 const API_AUTH_TOKEN = 'savezone-local-2026';
 const SESSION_STATES_KEY = 'sessionStates';
@@ -532,7 +538,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   else if (message.type === 'OPEN_POPUP') {
     chrome.action.openPopup().catch(() => {
-      console.log('Cannot open popup programmatically - user must click extension icon');
+      debugLog('Cannot open popup programmatically - user must click extension icon');
     });
     sendResponse({ success: true });
     return true;

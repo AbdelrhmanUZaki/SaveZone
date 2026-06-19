@@ -1,6 +1,12 @@
 (function () {
   'use strict';
 
+  const DEBUG = false;
+  const _console = console;
+  function debugLog(...args) {
+    if (DEBUG) _console.log(...args);
+  }
+
   let currentVideoId = null;
   let audioElement = null;
   let playerContainer = null;
@@ -97,7 +103,7 @@
         errorVisible: false
       }
     };
-    console.log(`[SaveZone:Session:${sessionId}] Created | videoId=${videoId} | trigger=${trigger}`);
+    debugLog(`[SaveZone:Session:${sessionId}] Created | videoId=${videoId} | trigger=${trigger}`);
     return activeSession;
   }
 
@@ -105,7 +111,7 @@
     if (!activeSession) return;
     const prev = activeSession.status;
     activeSession.status = status;
-    console.log(`[SaveZone:Session:${activeSession.sessionId}] Status: ${prev} -> ${status}`);
+    debugLog(`[SaveZone:Session:${activeSession.sessionId}] Status: ${prev} -> ${status}`);
   }
 
   function setSessionStreamState(state) {
@@ -116,7 +122,7 @@
   function releaseSession(reason = 'superseded') {
     if (!activeSession) return;
     const releasedSession = activeSession;
-    console.log(`[SaveZone:Session:${releasedSession.sessionId}] Released | reason=${reason} | status=${releasedSession.status}`);
+    debugLog(`[SaveZone:Session:${releasedSession.sessionId}] Released | reason=${reason} | status=${releasedSession.status}`);
     // Abort any pending stream request for this session
     if (releasedSession.requestController) {
       releasedSession.requestController.abort();
@@ -148,12 +154,12 @@
       hint,
       enteredAt: Date.now()
     };
-    console.log(`[SaveZone:Session:${activeSession.sessionId}] Error | reason=${reason} | title=${title}`);
+    debugLog(`[SaveZone:Session:${activeSession.sessionId}] Error | reason=${reason} | title=${title}`);
   }
 
   function logRecoveryAction(action) {
     if (!activeSession) return;
-    console.log(`[SaveZone:Session:${activeSession.sessionId}] Recovery action: ${action}`);
+    debugLog(`[SaveZone:Session:${activeSession.sessionId}] Recovery action: ${action}`);
   }
 
   function releaseAudioElement(el) {
@@ -173,7 +179,7 @@
   }
 
   function handleStateChange(enabled) {
-    console.log('[CONTENT] Applying state change:', enabled);
+    debugLog('[CONTENT] Applying state change:', enabled);
     isEnabled = enabled;
 
     // Update power UI (miniplayer)
@@ -228,7 +234,7 @@
             // AbortError = normal pause() interrupted play() — not an expired URL.
             // Only re-fetch for NotSupportedError (actual expired/invalid URL).
             if (e.name === 'AbortError') return;
-            console.log('Cached URL failed, fetching fresh stream:', e.name);
+            debugLog('Cached URL failed, fetching fresh stream:', e.name);
             audioElement.src = '';
             audioElement.dataset.currentUrl = '';
             pendingResumeTime = resumeTime;
@@ -287,7 +293,7 @@
 
   function applyAudioModeState(enabled, source = 'unknown') {
     const nextState = Boolean(enabled);
-    console.log(`[CONTENT] applyAudioModeState source=${source} enabled=${nextState}`);
+    debugLog(`[CONTENT] applyAudioModeState source=${source} enabled=${nextState}`);
     sessionStorage.setItem('ytap_enabled', String(nextState));
     handleStateChange(nextState);
     if (typeof window._updateNativeToggle === 'function') {
@@ -353,11 +359,11 @@
     const result = sessionMatches && tokenMatches && loadingMatches && currentMatches;
 
     if (!result) {
-      console.log(`[SaveZone:DEBUG] isCurrentNavigation FALSE: session=${hasSession}/${sessionMatches}, token=${tokenMatches}(${token} vs ${navigationRequestToken}), loading=${loadingMatches}(${loadingVideoId} vs ${videoId}), current=${currentMatches}(${getVideoId()} vs ${videoId})`);
+      debugLog(`[SaveZone:DEBUG] isCurrentNavigation FALSE: session=${hasSession}/${sessionMatches}, token=${tokenMatches}(${token} vs ${navigationRequestToken}), loading=${loadingMatches}(${loadingVideoId} vs ${videoId}), current=${currentMatches}(${getVideoId()} vs ${videoId})`);
     }
 
     if (!activeSession || activeSession.sessionId !== sessionId) {
-      console.log(`[SaveZone:DEBUG] isCurrentNavigation: no activeSession or session mismatch`);
+      debugLog(`[SaveZone:DEBUG] isCurrentNavigation: no activeSession or session mismatch`);
       return false;
     }
     return token === navigationRequestToken && loadingVideoId === videoId && getVideoId() === videoId;
@@ -1045,15 +1051,15 @@
     const mount = findNativeButtonMount();
     const foundSelector = mount.selector;
 
-    console.log('[SaveZone] Target search result:', foundSelector ? `Found: ${foundSelector}` : 'No target found', 'target:', mount.mode ? 'ELEMENT' : 'NULL');
+    debugLog('[SaveZone] Target search result:', foundSelector ? `Found: ${foundSelector}` : 'No target found', 'target:', mount.mode ? 'ELEMENT' : 'NULL');
 
     // If target not found, retry with exponential backoff (max 10 retries over ~46 seconds)
     if (!mount.mode) {
-      console.log('[SaveZone] No target found, scheduling retry', retryCount + 1, 'of 10');
+      debugLog('[SaveZone] No target found, scheduling retry', retryCount + 1, 'of 10');
       if (retryCount < 10) {
         // Only retry if still on a video page
         if (!isVideoPage()) {
-          console.log('[SaveZone] No longer on video page, stopping retries');
+          debugLog('[SaveZone] No longer on video page, stopping retries');
           return;
         }
         const delay = Math.min(1200 * Math.pow(1.3, retryCount), 8000);
@@ -1063,12 +1069,12 @@
           injectNativeButtons(retryCount + 1, requestId);
         }, delay);
       } else {
-        console.log('[SaveZone] MAX RETRIES EXHAUSTED - giving up');
+        debugLog('[SaveZone] MAX RETRIES EXHAUSTED - giving up');
       }
       return;
     }
 
-    console.log('[SaveZone] About to inject buttons into:', foundSelector);
+    debugLog('[SaveZone] About to inject buttons into:', foundSelector);
 
     // If wrapper already exists, move it to the new title container instead of re-creating.
     if (existingWrapper) {
@@ -1156,7 +1162,7 @@
 
     mountNativeButtons(wrapper, mount);
 
-    console.log('[SaveZone] Buttons injected between video and title');
+    debugLog('[SaveZone] Buttons injected between video and title');
 
     // Mark as injected to prevent re-injection
     nativeButtonsInjected = true;
@@ -1248,12 +1254,12 @@
     cleanupNavigationArtifacts();
 
     const session = createSession(newVideoId, SESSION_TRIGGER.SIDEBAR);
-    console.log(`[SaveZone:DEBUG] doHandleNewVideo created session=${session.sessionId}, calling processCurrentVideo`);
+    debugLog(`[SaveZone:DEBUG] doHandleNewVideo created session=${session.sessionId}, calling processCurrentVideo`);
     updateSessionStatus(SESSION_STATUS.LOADING_STREAM);
 
     ensureNativeButtons(buttonInjectionRequestId);
     const result = processCurrentVideo(true, newVideoId);
-    console.log(`[SaveZone:DEBUG] processCurrentVideo returned: ${result}`);
+    debugLog(`[SaveZone:DEBUG] processCurrentVideo returned: ${result}`);
   }
 
   // Listen for YouTube's navigation completion events
@@ -1561,12 +1567,12 @@
   };
 
   // ── Load Settings ────────────────────────────────────────────────────────
-  console.log('[SaveZone] Script loaded, checking chrome.runtime...');
+  debugLog('[SaveZone] Script loaded, checking chrome.runtime...');
   if (!chrome.runtime?.id) {
-    console.log('[SaveZone] ERROR: chrome.runtime.id not available - extension may not be enabled');
+    debugLog('[SaveZone] ERROR: chrome.runtime.id not available - extension may not be enabled');
     return;
   }
-  console.log('[SaveZone] Extension ID:', chrome.runtime.id);
+  debugLog('[SaveZone] Extension ID:', chrome.runtime.id);
   chrome.storage.local.get(['extensionEnabled', 'preferredSpeed', 'miniplayerOpacity', 'overlayStyle'], (result) => {
     if (!chrome.runtime?.id) return;
     const globalEnabled = result.extensionEnabled === true;
@@ -2002,7 +2008,7 @@
       let fetchUrl = `/stream/${videoId}`;
       if (formatId) fetchUrl += `?format_id=${formatId}`;
 
-      console.log('[SaveZone] Fetching stream URL for:', videoId);
+      debugLog('[SaveZone] Fetching stream URL for:', videoId);
       const response = await apiFetch(fetchUrl, {
         signal: activeController.signal
       });
@@ -3018,14 +3024,14 @@
           if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++;
             const delay = BASE_RETRY_DELAY * Math.pow(2, reconnectAttempts - 1);
-            console.log(`[SaveZone:Audio:${sessionToken}] Mid-stream reconnect ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${delay}ms`);
+            debugLog(`[SaveZone:Audio:${sessionToken}] Mid-stream reconnect ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${delay}ms`);
             const currentPos = audioElement.currentTime;
             setIsLoading(true);
             pendingResumeTime = currentPos;
             loadingVideoId = currentVideoId;
             scheduleVideoRetry(currentVideoId, delay, navigationRequestToken, activeSession?.sessionId);
           } else {
-            console.log(`[SaveZone:Audio:${sessionToken}] Max mid-stream reconnects exhausted`);
+            debugLog(`[SaveZone:Audio:${sessionToken}] Max mid-stream reconnects exhausted`);
             setIsLoading(false);
             logSessionError(
               'playback-interrupted',
@@ -3050,7 +3056,7 @@
           chrome.storage.local.get(['autoplayEnabled'], (result) => {
             if (!isEnabled || getVideoId() !== loadedVideoId || loadToken !== navigationRequestToken) return;
             if (result.autoplayEnabled !== false) {
-              audioElement.play().catch(e => console.log('Audio autoplay failed:', e));
+              audioElement.play().catch(e => debugLog('Audio autoplay failed:', e));
             } else {
               audioElement.pause();
             }
@@ -3059,7 +3065,7 @@
         .catch(e => {
           if (loadToken !== navigationRequestToken) return;
           setIsLoading(false);
-          console.log('Audio source load failed:', e.message);
+          debugLog('Audio source load failed:', e.message);
           logSessionError(
             'audio-load-failed',
             'Audio file could not be opened',
@@ -3104,7 +3110,7 @@
 
   async function processCurrentVideo(forceReload = false, explicitVideoId = null) {
     audioPlayInitiated = false;
-    console.log(`[SaveZone:DEBUG] processCurrentVideo called: forceReload=${forceReload}, explicitVideoId=${explicitVideoId}, isEnabledResolved=${isEnabledResolved}, isEnabled=${isEnabled}, currentStreamState=${activeSession?.streamRequestState}`);
+    debugLog(`[SaveZone:DEBUG] processCurrentVideo called: forceReload=${forceReload}, explicitVideoId=${explicitVideoId}, isEnabledResolved=${isEnabledResolved}, isEnabled=${isEnabled}, currentStreamState=${activeSession?.streamRequestState}`);
 
     // Guard: capture session ID at start, check if still valid before proceeding
     let initialSessionId = activeSession?.sessionId;
@@ -3113,24 +3119,24 @@
       initialSessionId = session?.sessionId;
     }
     if (!initialSessionId) {
-      console.log('[SaveZone:DEBUG] processCurrentVideo: no active session, returning');
+      debugLog('[SaveZone:DEBUG] processCurrentVideo: no active session, returning');
       return;
     }
 
     if (!isEnabledResolved) {
-      console.log('[SaveZone:DEBUG] processCurrentVideo: isEnabledResolved=false, scheduling retry');
+      debugLog('[SaveZone:DEBUG] processCurrentVideo: isEnabledResolved=false, scheduling retry');
       setTimeout(() => processCurrentVideo(forceReload, explicitVideoId), 50);
       return;
     }
     if (!isEnabled) {
-      console.log('[SaveZone:DEBUG] processCurrentVideo: isEnabled=false, returning');
+      debugLog('[SaveZone:DEBUG] processCurrentVideo: isEnabled=false, returning');
       setIsLoading(false);
       return;
     }
 
     const videoId = explicitVideoId || getVideoId();
 
-    console.log(`[SaveZone:DEBUG] processCurrentVideo: videoId=${videoId}`);
+    debugLog(`[SaveZone:DEBUG] processCurrentVideo: videoId=${videoId}`);
 
     if (!videoId) {
       invalidateNavigationRequest();
@@ -3144,11 +3150,11 @@
 
     if (!forceReload) {
       if (videoId === currentVideoId && !isLoading) {
-        console.log('[SaveZone:DEBUG] processCurrentVideo: returning early (videoId === currentVideoId && !isLoading)');
+        debugLog('[SaveZone:DEBUG] processCurrentVideo: returning early (videoId === currentVideoId && !isLoading)');
         return;
       }
       if (videoId === loadingVideoId) {
-        console.log('[SaveZone:DEBUG] processCurrentVideo: returning early (videoId === loadingVideoId)');
+        debugLog('[SaveZone:DEBUG] processCurrentVideo: returning early (videoId === loadingVideoId)');
         return;
       }
       invalidateNavigationRequest();
@@ -3158,19 +3164,19 @@
 
     // Guard: if a stream fetch is already in flight for THIS session, don't start another
     if (activeSession?.streamRequestState === SESSION_STREAM_STATE.IN_FLIGHT) {
-      console.log(`[SaveZone:DEBUG] processCurrentVideo: stream already in flight (state=${activeSession.streamRequestState}), returning`);
+      debugLog(`[SaveZone:DEBUG] processCurrentVideo: stream already in flight (state=${activeSession.streamRequestState}), returning`);
       return;
     }
 
     loadingVideoId = videoId;
     setSessionStreamState(SESSION_STREAM_STATE.IN_FLIGHT);
-    console.log(`[SaveZone:DEBUG] processCurrentVideo: set streamState=IN_FLIGHT, sessionId=${activeSession?.sessionId}`);
+    debugLog(`[SaveZone:DEBUG] processCurrentVideo: set streamState=IN_FLIGHT, sessionId=${activeSession?.sessionId}`);
     currentAudioInfo = null;
     cleanupNavigationArtifacts();
     setIsLoading(true);
 
     if (isAdShowing()) {
-      console.log(`[SaveZone:DEBUG] Ad showing, scheduling retry for session ${initialSessionId}`);
+      debugLog(`[SaveZone:DEBUG] Ad showing, scheduling retry for session ${initialSessionId}`);
       if (playerContainer) playerContainer.style.display = 'none';
       removeAggressiveBlock();
       setIsLoading(false);
@@ -3182,17 +3188,17 @@
     const startTime = (pendingResumeTime > 0)
       ? pendingResumeTime
       : (nativePlayer ? nativePlayer.currentTime : 0);
-    console.log(`[SaveZone:DEBUG] startTime=${startTime}, pendingResumeTime=${pendingResumeTime}`);
+    debugLog(`[SaveZone:DEBUG] startTime=${startTime}, pendingResumeTime=${pendingResumeTime}`);
     lastTransitionResumeTime = startTime;
     pendingResumeTime = 0;
 
     if (audioElement) {
-      console.log(`[SaveZone:DEBUG] Releasing existing audio element`);
+      debugLog(`[SaveZone:DEBUG] Releasing existing audio element`);
       releaseAudioElement(audioElement);
       audioElement = null;
     }
     if (nativePlayer && !nativePlayer.paused) {
-      console.log(`[SaveZone:DEBUG] Pausing native player`);
+      debugLog(`[SaveZone:DEBUG] Pausing native player`);
       nativePlayer.pause();
     }
 
@@ -3200,7 +3206,7 @@
     applyAggressiveBlock();
 
     if (!chrome.runtime?.id) {
-      console.log(`[SaveZone:DEBUG] chrome.runtime.id missing, returning`);
+      debugLog(`[SaveZone:DEBUG] chrome.runtime.id missing, returning`);
       if (isCurrentNavigation(token, videoId, initialSessionId)) {
         loadingVideoId = null;
         setIsLoading(false);
@@ -3209,15 +3215,15 @@
       return;
     }
 
-    console.log(`[SaveZone:DEBUG] Awaiting chrome.storage.local.get for session ${initialSessionId}`);
+    debugLog(`[SaveZone:DEBUG] Awaiting chrome.storage.local.get for session ${initialSessionId}`);
     const prefs = await chrome.storage.local.get('preferredFormatId');
-    console.log(`[SaveZone:DEBUG] Storage prefs loaded: ${JSON.stringify(prefs)}`);
+    debugLog(`[SaveZone:DEBUG] Storage prefs loaded: ${JSON.stringify(prefs)}`);
 
     const isNavValid = isCurrentNavigation(token, videoId, initialSessionId);
-    console.log(`[SaveZone:DEBUG] After storage get, isCurrentNavigation=${isNavValid}, chrome.runtime?.id=${!!chrome.runtime?.id}`);
+    debugLog(`[SaveZone:DEBUG] After storage get, isCurrentNavigation=${isNavValid}, chrome.runtime?.id=${!!chrome.runtime?.id}`);
 
     if (!isNavValid || !chrome.runtime?.id) {
-      console.log(`[SaveZone:DEBUG] Navigation invalid or no runtime, returning. isNavValid=${isNavValid}, hasRuntime=${!!chrome.runtime?.id}`);
+      debugLog(`[SaveZone:DEBUG] Navigation invalid or no runtime, returning. isNavValid=${isNavValid}, hasRuntime=${!!chrome.runtime?.id}`);
       if (activeSession?.sessionId === initialSessionId) {
         setIsLoading(false);
       }
@@ -3225,15 +3231,15 @@
     }
     const formatId = prefs.preferredFormatId || null;
 
-    console.log(`[SaveZone:DEBUG] Creating AbortController for session ${initialSessionId}, token=${token}`);
+    debugLog(`[SaveZone:DEBUG] Creating AbortController for session ${initialSessionId}, token=${token}`);
     activeSession.requestController = new AbortController();
     setSessionStreamState(SESSION_STREAM_STATE.IN_FLIGHT);
-    console.log(`[SaveZone:Stream:${token}] Request start | videoId=${videoId} | formatId=${formatId || 'auto'}`);
+    debugLog(`[SaveZone:Stream:${token}] Request start | videoId=${videoId} | formatId=${formatId || 'auto'}`);
     let streamData = null;
     try {
-      console.log(`[SaveZone:DEBUG] Awaiting fetchStreamUrl for session ${initialSessionId}`);
+      debugLog(`[SaveZone:DEBUG] Awaiting fetchStreamUrl for session ${initialSessionId}`);
       streamData = await fetchStreamUrl(videoId, formatId, activeSession.requestController);
-      console.log(`[SaveZone:DEBUG] fetchStreamUrl resolved, streamData=${streamData ? 'exists' : 'null'}`);
+      debugLog(`[SaveZone:DEBUG] fetchStreamUrl resolved, streamData=${streamData ? 'exists' : 'null'}`);
     } catch (error) {
       console.error(`[SaveZone:Stream:${token}] Request failed | videoId=${videoId} | error=${error.message}`);
       setSessionStreamState(SESSION_STREAM_STATE.FAILED);
@@ -3253,9 +3259,9 @@
       return;
     }
 
-    console.log(`[SaveZone:DEBUG] Checking abort state: requestController=${!!activeSession.requestController}, aborted=${activeSession.requestController?.signal.aborted}`);
+    debugLog(`[SaveZone:DEBUG] Checking abort state: requestController=${!!activeSession.requestController}, aborted=${activeSession.requestController?.signal.aborted}`);
     if (activeSession.requestController?.signal.aborted) {
-      console.log(`[SaveZone:Stream:${token}] Request aborted | videoId=${videoId}`);
+      debugLog(`[SaveZone:Stream:${token}] Request aborted | videoId=${videoId}`);
       setSessionStreamState(SESSION_STREAM_STATE.ABORTED);
       if (isCurrentNavigation(token, videoId, initialSessionId)) {
         loadingVideoId = null;
@@ -3265,15 +3271,15 @@
     }
     activeSession.requestController = null;
     setSessionStreamState(SESSION_STREAM_STATE.RESOLVED);
-    console.log(`[SaveZone:Stream:${token}] Request resolved | videoId=${videoId}`);
+    debugLog(`[SaveZone:Stream:${token}] Request resolved | videoId=${videoId}`);
 
     if (!isCurrentNavigation(token, videoId, initialSessionId)) {
-      console.log(`[SaveZone:DEBUG] Stream resolved but navigation invalid, returning`);
+      debugLog(`[SaveZone:DEBUG] Stream resolved but navigation invalid, returning`);
       return;
     }
 
     if (streamData) {
-      console.log(`[SaveZone:DEBUG] Stream data received, initializing audio player for session ${initialSessionId}`);
+      debugLog(`[SaveZone:DEBUG] Stream data received, initializing audio player for session ${initialSessionId}`);
       streamRetryCount = 0;
       currentVideoId = videoId;
       loadingVideoId = null;
@@ -3283,21 +3289,21 @@
       showAudioOverlay(videoId);
       initAudioPlayer(streamData, startTime, token, videoId);
       setTimeout(() => {
-        console.log(`[SaveZone:DEBUG] setTimeout callback, checking session validity`);
+        debugLog(`[SaveZone:DEBUG] setTimeout callback, checking session validity`);
         if (activeSession?.sessionId === initialSessionId && getVideoId() === videoId) {
           ensureNativeButtons(buttonInjectionRequestId);
         }
       }, 200);
     } else {
-      console.log(`[SaveZone:DEBUG] No stream data, scheduling retry`);
+      debugLog(`[SaveZone:DEBUG] No stream data, scheduling retry`);
       removeAggressiveBlock();
       streamRetryCount++;
       if (streamRetryCount <= MAX_RETRIES && isCurrentNavigation(token, videoId, initialSessionId)) {
         const delay = BASE_RETRY_DELAY * Math.pow(2, streamRetryCount - 1);
-        console.log(`[SaveZone] Stream fetch failed, retry ${streamRetryCount}/${MAX_RETRIES} in ${delay}ms`);
+        debugLog(`[SaveZone] Stream fetch failed, retry ${streamRetryCount}/${MAX_RETRIES} in ${delay}ms`);
         scheduleVideoRetry(videoId, delay, token, initialSessionId);
       } else if (isCurrentNavigation(token, videoId, initialSessionId)) {
-        console.log('[SaveZone] Max retries exhausted - showing error state');
+        debugLog('[SaveZone] Max retries exhausted - showing error state');
         loadingVideoId = null;
         setIsLoading(false);
         logSessionError(
@@ -3386,7 +3392,7 @@
       sendResponse({ success: true });
       return true;
     } else if (message.type === 'SET_OPACITY') {
-      console.log('[SET_OPACITY] Got opacity:', message.opacity);
+      debugLog('[SET_OPACITY] Got opacity:', message.opacity);
       const playerContainer = document.getElementById('yt-audio-player-container');
       if (playerContainer) {
         playerContainer.style.setProperty('--player-opacity', message.opacity);
@@ -3427,7 +3433,7 @@
       sendResponse({ success: true });
       return true;
     } else if (message.type === 'STATE_CHANGED') {
-      console.log('[CONTENT] STATE_CHANGED received:', message.enabled);
+      debugLog('[CONTENT] STATE_CHANGED received:', message.enabled);
       applyAudioModeState(message.enabled, 'popup-toggle');
       sendResponse({ success: true });
       return true;
@@ -3445,7 +3451,7 @@
         currentSpeed: playbackSpeed,
         volume: getEffectiveVolumePercent()
       };
-      console.log('Sending status response to popup:', response);
+      debugLog('Sending status response to popup:', response);
       sendResponse(response);
     } else if (message.type === 'TOGGLE_PLAYER') {
       if (!isEnabled) {
@@ -3462,7 +3468,7 @@
       const tabOverride = sessionStorage.getItem('ytap_enabled');
       // Only update if this tab doesn't have a manual override
       if (tabOverride === null) {
-        console.log('[CONTENT] Global state updated, applying to tab:', message.enabled);
+        debugLog('[CONTENT] Global state updated, applying to tab:', message.enabled);
         if (isEnabled !== message.enabled) {
           handleStateChange(message.enabled);
         }
@@ -3472,7 +3478,7 @@
     return true;
   });
 
-  console.log('SaveZone extension loaded');
+  debugLog('SaveZone extension loaded');
 
   // Live-sync theme with popup toggle
   if (chrome.runtime?.id) {
