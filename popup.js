@@ -1521,6 +1521,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
             <div style="font-size:10px; color:var(--text-muted);">${speed}</div>
           </div>
+          ${d.phase ? `<div style="font-size:9px; color:var(--accent-primary); margin-top:2px;">${escapeHTML(d.phase)}</div>` : ''}
             <div style="display:flex; gap:6px;">
               ${d.state === 'in_progress' ?
             `<button class="dl-ctrl-btn dl-pause-btn" data-id="${d.id}" title="Pause">
