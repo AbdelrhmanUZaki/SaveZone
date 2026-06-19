@@ -193,17 +193,16 @@
       }
       // Keep extension volume aligned with current native video volume at toggle-on time.
       syncVolumeFromNativeVideo(true);
-      if (videoId && (videoId !== currentVideoId || loadingVideoId === videoId)) {
-        processCurrentVideo(true, videoId);
-        return;
-      }
+      // Sync playback speed from native video so audio player matches.
+      syncPlaybackSpeedFromNativeVideo(true);
 
-      // Scenario 2: Extension turned ON while native video is playing.
-      // Read currentTime BEFORE applyAggressiveBlock() pauses the video.
-      const nativePlayer = document.querySelector('video');
-      const resumeTime = nativePlayer ? nativePlayer.currentTime : 0;
+      // Read currentTime BEFORE applyAggressiveBlock() pauses the native video.
+      // Only proceed with audio-mode logic if we have a video on the page.
+      if (videoId) {
+        const nativePlayer = document.querySelector('video');
+        const resumeTime = nativePlayer ? nativePlayer.currentTime : 0;
 
-      applyAggressiveBlock(); // pauses native video
+        applyAggressiveBlock(); // pauses native video
 
       if (currentAudioInfo && audioElement && audioElement.dataset.currentUrl && audioElement.src) {
         // Audio is already loaded — seek and play from native video position
@@ -252,6 +251,8 @@
       // Restore volume to native YouTube video before turning off
       const savedVol = audioElement ? audioElement.volume : 1;
       const savedMuted = audioElement ? audioElement.muted : false;
+      // Restore playback speed to native YouTube video before turning off
+      const savedSpeed = playbackSpeed;
       if (audioElement) {
         audioElement.pause();
         // Do NOT clear src yet, keep it for instant resumption
@@ -277,6 +278,10 @@
       setNativePlayerVolumeState(savedVol, savedMuted);
       setTimeout(reapplyNativeVolumeIfNeeded, 120);
       setTimeout(reapplyNativeVolumeIfNeeded, 400);
+      // Restore playback speed to native YouTube video.
+      setNativePlayerPlaybackRate(savedSpeed);
+      setTimeout(() => { if (!isEnabled) setNativePlayerPlaybackRate(savedSpeed); }, 120);
+      setTimeout(() => { if (!isEnabled) setNativePlayerPlaybackRate(savedSpeed); }, 400);
     }
   }
 
@@ -629,6 +634,42 @@
         volume: volumePercent
       });
     }
+  }
+
+  // ── Playback Speed Sync: YouTube ↔ Extension ──────────────────
+
+  function getNativePlaybackRate() {
+    const moviePlayer = document.getElementById('movie_player');
+    if (moviePlayer && typeof moviePlayer.getPlaybackRate === 'function') {
+      const rate = Number(moviePlayer.getPlaybackRate());
+      if (Number.isFinite(rate) && rate > 0) return rate;
+    }
+    const nativePlayer = getPrimaryNativeVideoElement();
+    if (nativePlayer && Number.isFinite(nativePlayer.playbackRate) && nativePlayer.playbackRate > 0) {
+      return nativePlayer.playbackRate;
+    }
+    return 1;
+  }
+
+  function setNativePlayerPlaybackRate(rate) {
+    const clampedRate = Number(rate);
+    if (!Number.isFinite(clampedRate) || clampedRate <= 0) return;
+    const moviePlayer = document.getElementById('movie_player');
+    if (moviePlayer) {
+      if (typeof moviePlayer.setPlaybackRate === 'function') {
+        moviePlayer.setPlaybackRate(clampedRate);
+      }
+    }
+    const nativePlayer = getPrimaryNativeVideoElement();
+    if (nativePlayer) {
+      nativePlayer.playbackRate = clampedRate;
+    }
+  }
+
+  function syncPlaybackSpeedFromNativeVideo(notifyPopup = true) {
+    const nativeRate = getNativePlaybackRate();
+    if (nativeRate <= 0) return;
+    applyPlaybackSpeed(nativeRate, notifyPopup);
   }
 
   function getEffectiveVolumePercent() {
