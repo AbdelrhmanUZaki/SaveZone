@@ -9,7 +9,7 @@ if %errorlevel% neq 0 (
 )
 set "DID_PUSHD=1"
 
-set "SERVER_PORT=8000"
+set "SERVER_PORT=18743"
 set "BOOTSTRAP_UV=0"
 set "NO_SYNC=0"
 set "ACTION=start"

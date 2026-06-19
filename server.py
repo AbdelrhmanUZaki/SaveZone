@@ -928,6 +928,6 @@ async def get_stream(
 
 
 if __name__ == "__main__":
-    print("Starting yt-dlp local extractor API on http://127.0.0.1:8000")
+    print("Starting yt-dlp local extractor API on http://127.0.0.1:18743")
     print("Engine strictly silences HTTP access logs for clean terminal output.")
-    uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False)
+    uvicorn.run(app, host="127.0.0.1", port=18743, access_log=False)

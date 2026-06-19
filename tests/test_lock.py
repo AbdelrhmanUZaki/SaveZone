@@ -144,8 +144,8 @@ class TestLockSystemIntegration:
         env = os.environ.copy()
         env["LOG_DIR"] = str(temp_dir)
 
-        # Kill any existing server on port 8000
-        subprocess.run(["lsof", "-ti:8000"], capture_output=True)
+        # Kill any existing server on port 18743
+        subprocess.run(["lsof", "-ti:18743"], capture_output=True)
 
         # The test would need a running process to properly test this
         # For now, verify the script has the logic

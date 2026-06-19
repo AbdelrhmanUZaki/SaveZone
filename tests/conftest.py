@@ -30,7 +30,7 @@ def engine_config(temp_dir: Path) -> dict:
         "MAX_RESTARTS_PER_HOUR": 5,
         "INITIAL_RESTART_DELAY": 5,
         "MAX_RESTART_DELAY": 60,
-        "SERVER_PORT": 8000,
+        "SERVER_PORT": 18743,
         "SERVER_HOST": "127.0.0.1",
         "GRACEFUL_SHUTDOWN_TIMEOUT": 10,
         "MAX_LOG_SIZE": 10485760,  # 10MB
