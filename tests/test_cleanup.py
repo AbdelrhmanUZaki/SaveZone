@@ -33,18 +33,18 @@ class TestOrphanDetection:
 
     def test_pattern_matches_uvicorn_processes(self):
         """Detection pattern matches uvicorn server processes."""
-        pattern = "uvicorn.*server:app.*8000"
+        pattern = "uvicorn.*server:app.*18743"
 
         # Verify pattern is specific enough
         assert "uvicorn" in pattern
         assert "server:app" in pattern
-        assert "8000" in pattern
+        assert "18743" in pattern
 
     def test_port_specific_detection(self, engine_config: dict):
         """Detection is specific to our server port."""
         port = engine_config["SERVER_PORT"]
 
-        assert port == 8000
+        assert port == 18743
 
         script_path = Path(__file__).parent.parent / "run_engine.sh"
         if script_path.exists():
@@ -154,7 +154,7 @@ class TestPortAvailability:
             content = script_path.read_text()
 
             # Should check port
-            assert "8000" in content or "PORT" in content
+            assert "18743" in content or "PORT" in content
 
     def test_cleanup_prevents_port_conflicts(self):
         """Orphan cleanup prevents port conflicts."""

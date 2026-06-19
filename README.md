@@ -16,7 +16,7 @@ Key features:
 - Merge video + audio formats into a single file when needed (FFmpeg via local engine)
 - Focus Mode options (hide comments/sidebar/shorts/end screens)
 
-The local engine runs on `http://127.0.0.1:8000`.
+The local engine runs on `http://127.0.0.1:18743`.
 
 > Inspired by [youtube-audio-mode](https://github.com/devahmedadli/youtube-audio-mode) by [Ahmed Nasser](https://github.com/devahmedadli).
 
@@ -83,7 +83,7 @@ Offline/locked-down machines:
 ## Troubleshooting
 
 - “Engine offline” in the extension: start the engine (`./start_audio_engine.sh`) or install it (`./start_audio_engine.sh --install`).
-- Port `8000` already in use: stop the existing engine (`./start_audio_engine.sh --uninstall` or `start_audio_engine.bat --uninstall`) or free the port.
+- Port `18743` already in use: stop the existing engine (`./start_audio_engine.sh --uninstall` or `start_audio_engine.bat --uninstall`) or free the port.
 - `uv` not found:
   - Install `uv` yourself, or
   - Bootstrap it:

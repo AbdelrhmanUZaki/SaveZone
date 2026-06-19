@@ -126,7 +126,7 @@ rotate_logs() {
 # ── Process Management ────────────────────────────────────────────────────────
 
 port_in_use() {
-    local port="${1:-8000}"
+    local port="${1:-18743}"
     if command -v lsof >/dev/null 2>&1; then
         lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
         return $?
