@@ -1545,9 +1545,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let statusIcon = '';
         let statusColor = '';
+        let errorHint = '';
         if (d.state === 'finished' || d.state === 'already_exists') { statusIcon = '✓'; statusColor = 'var(--accent-success)'; }
         if (d.state === 'cancelled') { statusIcon = '✗'; statusColor = 'var(--text-muted)'; }
-        if (d.state === 'error') { statusIcon = '!'; statusColor = '#ff4a4a'; }
+        if (d.state === 'error') {
+          statusIcon = '!';
+          statusColor = '#ff4a4a';
+          if (d.error && /operation not permitted|permission denied|disk access|read-only|not permitted/i.test(d.error)) {
+            errorHint = 'macOS: grant Full Disk Access to the engine/Terminal — see README';
+          } else if (d.error) {
+            errorHint = d.error.length > 120 ? d.error.slice(0, 120) + '...' : d.error;
+          }
+        }
 
         const isComplete = d.state === 'finished' || d.state === 'already_exists';
 
@@ -1556,13 +1565,13 @@ document.addEventListener('DOMContentLoaded', () => {
         <div style="display:flex; align-items:center; justify-content:space-between; padding: 5px 2px; border-bottom: 1px solid rgba(255,255,255,0.03); gap:6px;">
           <div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
              <span style="color:${statusColor}; font-weight:700; font-size:10px; width:12px; text-align:center;">${statusIcon}</span>
-             <div style="font-size: 9px; color: var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" dir="auto" title="${safeName}">${safeName}</div>
+             <div style="font-size: 9px; color: var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" dir="auto" title="${safeName}${errorHint ? '\n' + escapeHTML(errorHint) : ''}">${safeName}</div>
           </div>
           <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
              ${isComplete && totalStr ? `<span style="font-size:8px; color:var(--text-muted);">${totalStr}</span>` : ''}
 ${isComplete && d.path ? `
-                 <button class="reveal-btn" data-path="${encodeURIComponent(d.path)}" style="background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:3px; padding:2px 5px; cursor:pointer; font-size:8px; transition:all 0.15s;" title="Reveal in Finder">📂</button>
-              ` : !isComplete ? `<span style="font-size:8px; color:${statusColor}; text-transform:capitalize;">${d.state}</span>` : ''}
+                <button class="reveal-btn" data-path="${encodeURIComponent(d.path)}" style="background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:3px; padding:2px 5px; cursor:pointer; font-size:8px; transition:all 0.15s;" title="Reveal in Finder">📂</button>
+             ` : !isComplete ? `<span style="font-size:8px; color:${statusColor}; text-transform:capitalize;">${d.state}${errorHint ? ' ⓘ' : ''}</span>` : ''}
           </div>
         </div>
         `
