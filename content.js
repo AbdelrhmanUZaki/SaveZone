@@ -204,42 +204,42 @@
 
         applyAggressiveBlock(); // pauses native video
 
-      if (currentAudioInfo && audioElement && audioElement.dataset.currentUrl && audioElement.src) {
-        // Audio is already loaded — seek and play from native video position
-        audioElement.currentTime = resumeTime;
-        audioElement.play().then(() => {
-          // Playback started successfully with cached URL
-          lastHeartbeatTime = resumeTime;
-          lastKnownAudioTime = resumeTime;
-          updatePlayerUI(currentAudioInfo);
-          updatePlayIcon(true);
-          safeSend({
-            type: 'SET_AUDIO',
-            audioUrl: currentAudioInfo.url,
-            videoId: currentVideoId,
-            title: currentAudioInfo.title,
-            artist: currentAudioInfo.artist,
-            duration: currentAudioInfo.duration,
-            bitrate: currentAudioInfo.bitrate,
-            formats: currentAudioInfo.formats,
-            currentFormatId: currentAudioInfo.currentFormatId
+        if (currentAudioInfo && audioElement && audioElement.dataset.currentUrl && audioElement.src) {
+          // Audio is already loaded — seek and play from native video position
+          audioElement.currentTime = resumeTime;
+          audioElement.play().then(() => {
+            // Playback started successfully with cached URL
+            lastHeartbeatTime = resumeTime;
+            lastKnownAudioTime = resumeTime;
+            updatePlayerUI(currentAudioInfo);
+            updatePlayIcon(true);
+            safeSend({
+              type: 'SET_AUDIO',
+              audioUrl: currentAudioInfo.url,
+              videoId: currentVideoId,
+              title: currentAudioInfo.title,
+              artist: currentAudioInfo.artist,
+              duration: currentAudioInfo.duration,
+              bitrate: currentAudioInfo.bitrate,
+              formats: currentAudioInfo.formats,
+              currentFormatId: currentAudioInfo.currentFormatId
+            });
+          }).catch(e => {
+            // AbortError = normal pause() interrupted play() — not an expired URL.
+            // Only re-fetch for NotSupportedError (actual expired/invalid URL).
+            if (e.name === 'AbortError') return;
+            console.log('Cached URL failed, fetching fresh stream:', e.name);
+            audioElement.src = '';
+            audioElement.dataset.currentUrl = '';
+            pendingResumeTime = resumeTime;
+            processCurrentVideo(true, getVideoId());
           });
-        }).catch(e => {
-          // AbortError = normal pause() interrupted play() — not an expired URL.
-          // Only re-fetch for NotSupportedError (actual expired/invalid URL).
-          if (e.name === 'AbortError') return;
-          console.log('Cached URL failed, fetching fresh stream:', e.name);
-          audioElement.src = '';
-          audioElement.dataset.currentUrl = '';
+        } else {
+          // No cached audio — fetch fresh. Store resumeTime so processCurrentVideo picks it up.
           pendingResumeTime = resumeTime;
-          processCurrentVideo(true, getVideoId());
-        });
+          processCurrentVideo(true, videoId);
+        }
       } else {
-        // No cached audio — fetch fresh. Store resumeTime so processCurrentVideo picks it up.
-        pendingResumeTime = resumeTime;
-        processCurrentVideo(true, videoId);
-      }
-    } else {
       invalidateNavigationRequest();
       // Scenario 1: Extension turned OFF.
       // Use lastKnownAudioTime (updated by timeupdate) as primary — it's immune
