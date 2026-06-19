@@ -3,7 +3,7 @@ name = "youtube-audio-engine"
 version = "0.1.0"
 description = "FastAPI backend for YouTube Audio Player extension"
 dependencies = [
-    "fastapi",
+    "fastapi>=0.93.0",
     "imageio-ffmpeg>=0.6.0",
     "uvicorn",
     "yt-dlp",

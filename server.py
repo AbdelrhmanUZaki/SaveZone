@@ -6,6 +6,7 @@ import threading
 import time
 import traceback
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import imageio_ffmpeg
@@ -24,7 +25,13 @@ FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 API_AUTH_TOKEN = "savezone-local-2026"
 SAVE_PATH = Path(os.path.expanduser("~/Downloads")).resolve()
 
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    shutdown_active_downloads()
+
+
+app = FastAPI(lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"^((chrome-extension|moz-extension)://.*|https://([a-z0-9-]+\.)?youtube\.com)$",
@@ -320,7 +327,6 @@ async def clear_download_history(x_savezone_auth: str | None = Header(default=No
     return {"status": "success"}
 
 
-@app.on_event("shutdown")
 def shutdown_active_downloads() -> None:
     # Mark in-flight downloads as cancelled so workers can stop promptly.
     with _downloads_lock:
