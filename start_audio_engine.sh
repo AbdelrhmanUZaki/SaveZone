@@ -7,11 +7,6 @@ set -o pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-# Port the engine listens on. The extension expects 18743 (see manifest.json host_permissions).
-# Allow override via environment to mirror run_engine.sh.
-SERVER_PORT="${SERVER_PORT:-18743}"
-export SERVER_PORT
-
 # Prevent Python from creating __pycache__ (Chrome doesn't allow _ folders in extensions)
 export PYTHONDONTWRITEBYTECODE=1
 # Cleanup any stale bytecode caches inside the extension folder only (safe even if launched elsewhere).
@@ -53,7 +48,7 @@ show_help() {
 }
 
 port_in_use() {
-    local port="${1:-$SERVER_PORT}"
+    local port="${1:-18743}"
     if command -v lsof >/dev/null 2>&1; then
         lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1
         return $?
@@ -67,7 +62,7 @@ port_in_use() {
 }
 
 port_listeners() {
-    local port="${1:-$SERVER_PORT}"
+    local port="${1:-18743}"
     if command -v lsof >/dev/null 2>&1; then
         lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null || true
         return 0
@@ -282,10 +277,10 @@ doctor() {
     if have python3; then echo "✅ python3"; else echo "❌ python3 (required)"; fi
     if have uv; then echo "✅ uv"; else echo "⚠️  uv (recommended; required for auto setup)"; fi
     if have curl; then echo "✅ curl"; else echo "⚠️  curl (needed only for --bootstrap-uv)"; fi
-    if port_in_use "$SERVER_PORT"; then
-        echo "⚠️  Port $SERVER_PORT is in use"
+    if port_in_use 18743; then
+        echo "⚠️  Port 18743 is in use"
     else
-        echo "✅ Port $SERVER_PORT free"
+        echo "✅ Port 18743 free"
     fi
 
     if [[ "$OS_TYPE" == "Linux" ]]; then
@@ -482,12 +477,12 @@ cd "$PROJECT_DIR" || exit 1
 ensure_engine_ready
 
 # 2.5 Check if port is already in use before syncing dependencies / starting
-if port_in_use "$SERVER_PORT"; then
-    echo "❌ Port $SERVER_PORT is already in use."
+if port_in_use 18743; then
+    echo "❌ Port 18743 is already in use."
     echo "This usually means the engine (or another server) is already running."
     echo ""
     echo "Listening process(es):"
-    port_listeners "$SERVER_PORT"
+    port_listeners 18743
     echo ""
     echo "Tip: Stop the existing process/service, then re-run ./start_audio_engine.sh"
     exit 1
@@ -495,11 +490,11 @@ fi
 
 # 4. Launch the engine directly (Ctrl+C will kill everything)
 echo "✅ Everything is ready!"
-echo "📡 Starting server on http://127.0.0.1:$SERVER_PORT"
+echo "📡 Starting server on http://127.0.0.1:18743"
 echo "💡 Pro-tip: Run './start_audio_engine.sh --install' to run permanently in background."
 echo "------------------------------------------"
 echo ""
 
 # Run uvicorn directly - Ctrl+C kills everything naturally
 # Keep terminal output quiet by default (no per-request access logs).
-exec "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app --host 127.0.0.1 --port "$SERVER_PORT" --no-access-log
+exec "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app --host 127.0.0.1 --port 18743 --no-access-log

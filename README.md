@@ -42,16 +42,21 @@ The local engine runs on `http://127.0.0.1:18743`.
 
 ### 2) Start the engine
 
-Mac/Linux:
-- Temporary (terminal stays open): `./start_audio_engine.sh`
-- Permanent at login: `./start_audio_engine.sh --install`
+Quick start (with health monitoring / auto-restart):
+- Mac/Linux: `./run_engine.sh`
+- Windows PowerShell: `.\run_engine.ps1`
+
+One-shot foreground (for debugging):
+- Mac/Linux: `./start_audio_engine.sh` or `./run_engine.sh --foreground`
+
+Install as a persistent service:
+- Mac/Linux: `./start_audio_engine.sh --install`
 - Uninstall: `./start_audio_engine.sh --uninstall`
 - Preflight checks: `./start_audio_engine.sh --doctor`
 
 Windows:
 - Temporary: double-click `start_audio_engine.bat`
-- Permanent/uninstall: `start_audio_engine.bat --install` / `start_audio_engine.bat --uninstall`
-- Preflight checks: `start_audio_engine.bat --doctor`
+- Persistent/uninstall: `start_audio_engine.bat --install` / `start_audio_engine.bat --uninstall`
 
 Linux service notes:
 - Uses `systemd --user` when available.
