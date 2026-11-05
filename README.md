@@ -28,6 +28,7 @@ The local engine runs on `http://127.0.0.1:18743`.
 - Python **3.9+**
 - Optional but recommended: `uv` (package manager)
 - Network access on first setup (to install dependencies via `uv sync`, or bootstrap `uv`)
+- Dependency versions are pinned in `uv.lock` — `uv sync` installs the exact known-good set (verified with `yt-dlp 2026.10.26` on 2026-11-05)
 
 ---
 
@@ -94,6 +95,12 @@ Offline/locked-down machines:
   - Bootstrap it:
     - Mac/Linux: `./start_audio_engine.sh --bootstrap-uv` (requires `curl` + network)
     - Windows: `start_audio_engine.bat --bootstrap-uv` (requires PowerShell + network)
+- Downloads fail with `HTTP 403` / stop mid-way, or quality drops to 360p: YouTube periodically tightens streaming access (an ongoing cat-and-mouse since 2024). Update the pinned `yt-dlp` and restart the engine:
+  ```bash
+  uv lock --upgrade-package yt-dlp && uv sync --no-dev
+  # then restart the engine (e.g. systemctl --user restart youtube-audio-engine)
+  ```
+  Until an update lands, the engine automatically falls back to the always-accessible 360p source, so downloads keep working (with ffmpeg audio extraction for audio-only requests).
 - Downloads not starting: confirm the engine is running and check `engine.log` (firewall/antivirus can block localhost on some systems).
 
 Logs:
@@ -104,8 +111,13 @@ Logs:
 
 ## Architecture (high-level)
 
-- Chrome MV3 extension (UI + content scripts)
-- Local FastAPI/uvicorn server for extraction/download work (`yt-dlp`, FFmpeg via `imageio-ffmpeg`)
+- Chrome MV3 extension (popup UI + content scripts on YouTube)
+- Local FastAPI/uvicorn engine on `127.0.0.1:18743` (`yt-dlp`, FFmpeg via `imageio-ffmpeg`):
+  - `/stream/{id}` — resolves a playback source and returns a localhost `play_url`
+  - `/audio/{id}` — streams audio to the browser **through localhost**: browsers block direct googlevideo requests from extension contexts, and DASH audio arrives as fragmented MP4 that a plain `<audio>` element cannot decode
+  - Streaming always uses the muxed progressive format (itag 18, via the android client) — the most reliably accessible source
+  - Downloads use the user's requested quality and automatically fall back to itag 18 (with ffmpeg audio extraction) if YouTube blocks access again
+  - `/start_download` + `/downloads/*` — the download manager (progress, pause/resume/cancel, history)
 
 ---
 
