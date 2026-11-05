@@ -618,13 +618,10 @@ async def start_download(
                     ACTIVE_DOWNLOADS[dl_id].update({"speed": "Finalizing..."})
 
     def download_task() -> None:
-        # YouTube caps DASH formats (audio-only itags, video-only itags and
-        # merges) at ~700KB without PO tokens — they 403 mid-download. Only
-        # the muxed progressive format (18) is fully downloadable, so every
-        # request is served from it: audio requests get the audio track
-        # extracted to m4a via ffmpeg, video requests get the muxed file.
-        # Mode is decided locally (no network probe): audio itags, bestaudio
-        # or audio-file extensions mean "audio".
+        # Try the user's requested format first (works again with current
+        # yt-dlp). If YouTube tightens access again (the PO-token arms race),
+        # fall back to the always-accessible muxed progressive format (18):
+        # audio requests get the track extracted to m4a via ffmpeg.
         AUDIO_ITAGS = {
             "139", "140", "141", "249", "250", "251",
             "256", "258", "598", "599", "600", "602", "603",
@@ -639,32 +636,50 @@ async def start_download(
         )
         mode = "audio" if is_audio_request else "video"
 
-        ydl_opts = {
-            **get_ydl_common_opts(),
-            "format": "18/bestaudio/best",
-            "outtmpl": str(SAVE_PATH / "%(title)s.%(ext)s"),
-            "quiet": True,
-            "progress_hooks": [progress_hook],
-            "postprocessor_hooks": [postprocessor_hook],
-            "merge_output_format": "mp4",
-        }
-
-        if mode == "audio":
-            ydl_opts["postprocessors"] = [
-                {
-                    "key": "FFmpegExtractAudio",
-                    "preferredcodec": "m4a",
-                    "preferredquality": "0",
-                }
-            ]
-
-        if safe_filename:
-            base, _ext = os.path.splitext(safe_filename)
-            ydl_opts["outtmpl"] = str(SAVE_PATH / f"{base}.%(ext)s")
+        def build_opts(fmt: str) -> dict:
+            opts = {
+                **get_ydl_common_opts(),
+                "format": fmt,
+                "outtmpl": str(SAVE_PATH / "%(title)s.%(ext)s"),
+                "quiet": True,
+                "progress_hooks": [progress_hook],
+                "postprocessor_hooks": [postprocessor_hook],
+                "merge_output_format": "mp4",
+            }
+            if safe_filename:
+                base, _ext = os.path.splitext(safe_filename)
+                opts["outtmpl"] = str(SAVE_PATH / f"{base}.%(ext)s")
+            # Only the fallback path needs audio extraction.
+            if fmt == "18" and mode == "audio":
+                opts["postprocessors"] = [
+                    {
+                        "key": "FFmpegExtractAudio",
+                        "preferredcodec": "m4a",
+                        "preferredquality": "0",
+                    }
+                ]
+            return opts
 
         try:
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:  # type: ignore[arg-type]
-                ydl.download([f"https://www.youtube.com/watch?v={video_id}"])
+            last_error: Exception | None = None
+            for fmt in (format_id or "best", "18"):
+                try:
+                    with yt_dlp.YoutubeDL(build_opts(fmt)) as ydl:  # type: ignore[arg-type]
+                        ydl.download(
+                            [f"https://www.youtube.com/watch?v={video_id}"]
+                        )
+                    last_error = None
+                    break
+                except ValueError:
+                    raise  # user halted — do not retry
+                except Exception as exc:
+                    last_error = exc
+                    with _downloads_lock:
+                        ACTIVE_DOWNLOADS[dl_id]["phase"] = (
+                            "Format unavailable — falling back..."
+                        )
+            if last_error is not None:
+                raise last_error
 
             with _downloads_lock:
                 should_finalize = ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in [
