@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -5,15 +6,18 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
 import uuid
+from urllib.parse import urlencode
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import imageio_ffmpeg
 import uvicorn
 import yt_dlp
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 
@@ -23,7 +27,45 @@ class SavePathRequest(BaseModel):
 
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 API_AUTH_TOKEN = "savezone-local-2026"
+
+# Resolved stream URLs are cached so /stream followed by /audio doesn't
+# extract the same video twice. googlevideo URLs live ~6h; refresh hourly.
+STREAM_URL_TTL_SECONDS = 3600
+_stream_url_cache: dict[str, dict] = {}
+_stream_url_cache_lock = threading.Lock()
+
+# Persist the chosen save folder so it survives engine restarts.
+SETTINGS_DIR = Path(
+    os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
+) / "savezone"
+SETTINGS_FILE = SETTINGS_DIR / "settings.json"
+
+
+def load_persisted_save_path() -> Path | None:
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        path = Path(os.path.expanduser(str(data.get("save_path", "")))).resolve()
+        if path.is_dir():
+            return path
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def persist_save_path(path: Path) -> None:
+    try:
+        SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+        SETTINGS_FILE.write_text(
+            json.dumps({"save_path": str(path)}), encoding="utf-8"
+        )
+    except OSError:
+        traceback.print_exc()
+
+
 SAVE_PATH = Path(os.path.expanduser("~/Downloads")).resolve()
+_persisted_path = load_persisted_save_path()
+if _persisted_path is not None:
+    SAVE_PATH = _persisted_path
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -37,6 +79,9 @@ app.add_middleware(
     allow_origin_regex=r"^((chrome-extension|moz-extension)://.*|https://([a-z0-9-]+\.)?youtube\.com)$",
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["X-SaveZone-Auth", "Content-Type"],
+    # The content script runs on https://youtube.com and calls this localhost
+    # engine; Private Network Access preflights require this to pass.
+    allow_private_network=True,
 )
 
 ACTIVE_DOWNLOADS: dict[str, dict] = {}
@@ -57,6 +102,7 @@ def resolve_save_path(path_str: str) -> Path:
 def set_save_path_internal(path: Path) -> None:
     global SAVE_PATH
     SAVE_PATH = path.resolve()
+    persist_save_path(SAVE_PATH)
 
 
 def ensure_basename_filename(filename: str) -> str:
@@ -156,10 +202,9 @@ def get_ydl_common_opts() -> dict:
         "logger": _NullYdlLogger(),
         "noplaylist": True,
         "nocheckcertificate": True,
-        "user_agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        ),
+        # YouTube caps DASH URLs at ~700KB without PO tokens; the android
+        # client still provides progressive (format 18) URLs with full access.
+        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
     }
 
 
@@ -853,8 +898,101 @@ async def cancel_download(
     return {"status": "success"}
 
 
+def select_audio_format(info: dict, format_id: str | None) -> tuple[dict | None, list]:
+    """Pick the playback format from extracted info.
+
+    Returns (chosen, ordered_formats). YouTube serves DASH itags (m4a and
+    webm audio-only) as fragmented streams AND caps them at ~700KB without
+    PO tokens — they die mid-playback. Muxed progressive formats (classic
+    format 18, only from the android client) stream fully, so they are the
+    preferred playback source; the audio-only list is still returned for
+    the UI quality switcher.
+    """
+    all_formats: list = info.get("formats") or []
+    audio_formats: list = []
+    progressive: list = []
+    for fmt in all_formats:
+        vcodec = fmt.get("vcodec")
+        acodec = fmt.get("acodec")
+        entry = {
+            "format_id": fmt.get("format_id"),
+            "ext": fmt.get("ext"),
+            "abr": fmt.get("abr", 0) or fmt.get("tbr", 0),
+            "url": fmt.get("url"),
+        }
+        has_audio = acodec not in (None, "none")
+        has_video = vcodec not in (None, "none")
+
+        if has_audio and not has_video:
+            audio_formats.append(entry)
+        elif has_audio and has_video and fmt.get("ext") == "mp4":
+            # Muxed progressive (itag 18/22) — full unrestricted access.
+            progressive.append(entry)
+
+    audio_formats = sorted(
+        audio_formats, key=lambda item: item["abr"], reverse=True
+    )
+    # Smallest muxed progressive = itag 18 (360p) — least bandwidth.
+    progressive = sorted(
+        progressive, key=lambda item: item["abr"]
+    )
+
+    webm = [f for f in audio_formats if f.get("ext") == "webm"]
+    ranked = webm if webm else list(audio_formats)
+    ordered_formats = ranked + [f for f in audio_formats if f.get("ext") != "webm"]
+    chosen = None
+
+    if format_id and format_id != "null":
+        chosen = next(
+            (fmt for fmt in audio_formats if fmt["format_id"] == format_id),
+            None,
+        )
+        if not chosen:
+            if format_id in {"bestaudio", "high", "medium", "low"}:
+                # Quality tiers cannot beat the ~700KB cap on DASH URLs —
+                # always fall back to the reliable progressive source.
+                chosen = None
+
+    if not chosen:
+        chosen = progressive[0] if progressive else (ranked[0] if ranked else None)
+    return chosen, ordered_formats
+
+
+def resolve_stream_url(video_id: str, format_id: str | None) -> dict:
+    """Resolve (with cache) the googlevideo URL for playback.
+
+    Returns {"url", "ext", "format_id", "expires"}.
+    """
+    cache_key = f"{video_id}:{format_id or 'default'}"
+    now = time.time()
+    with _stream_url_cache_lock:
+        cached = _stream_url_cache.get(cache_key)
+        if cached and cached["expires"] > now:
+            return cached
+
+    with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
+        info = ydl.extract_info(
+            f"https://www.youtube.com/watch?v={video_id}", download=False
+        )
+    chosen, _ = select_audio_format(info, format_id)
+    if not chosen:
+        raise HTTPException(
+            status_code=400, detail="No audio format found for this video"
+        )
+    entry = {
+        "url": chosen["url"],
+        "ext": chosen["ext"],
+        "format_id": chosen["format_id"],
+        "expires": now + STREAM_URL_TTL_SECONDS,
+    }
+    with _stream_url_cache_lock:
+        _stream_url_cache[cache_key] = entry
+    return entry
+
+
 @app.get("/stream/{video_id}")
 async def get_stream(
+    request: Request,
     video_id: str,
     format_id: str | None = None,
     x_savezone_auth: str | None = Header(default=None),
@@ -867,70 +1005,117 @@ async def get_stream(
             info = ydl.extract_info(
                 f"https://www.youtube.com/watch?v={video_id}", download=False
             )
-
-            all_formats: list = info.get("formats") or []
-            audio_formats: list = []
-            for fmt in all_formats:
-                vcodec = fmt.get("vcodec")
-                acodec = fmt.get("acodec")
-                if (vcodec == "none" or not vcodec) and (acodec != "none" and acodec):
-                    audio_formats.append(
-                        {
-                            "format_id": fmt.get("format_id"),
-                            "ext": fmt.get("ext"),
-                            "abr": fmt.get("abr", 0) or fmt.get("tbr", 0),
-                            "url": fmt.get("url"),
-                        }
-                    )
-
-            audio_formats = sorted(
-                audio_formats, key=lambda item: item["abr"], reverse=True
+        chosen, ordered_formats = select_audio_format(info, format_id)
+        if not chosen:
+            raise HTTPException(
+                status_code=400, detail="No audio format found for this video"
             )
-            chosen = None
 
-            if format_id and format_id != "null":
-                chosen = next(
-                    (fmt for fmt in audio_formats if fmt["format_id"] == format_id),
-                    None,
-                )
-                if not chosen:
-                    if format_id in {"bestaudio", "high"}:
-                        chosen = audio_formats[0] if audio_formats else None
-                    elif format_id == "medium":
-                        chosen = next(
-                            (
-                                fmt
-                                for fmt in audio_formats
-                                if (fmt.get("abr") or 0) <= 160
-                            ),
-                            audio_formats[0] if audio_formats else None,
-                        )
-                    elif format_id == "low":
-                        chosen = audio_formats[-1] if audio_formats else None
+        entry = {
+            "url": chosen["url"],
+            "ext": chosen["ext"],
+            "format_id": chosen["format_id"],
+            "expires": time.time() + STREAM_URL_TTL_SECONDS,
+        }
+        with _stream_url_cache_lock:
+            # Cache under both the requested key and the resolved format id,
+            # so the follow-up /audio call (play_url pins the format) hits.
+            _stream_url_cache[f"{video_id}:{format_id or 'default'}"] = entry
+            _stream_url_cache[f"{video_id}:{chosen['format_id']}"] = entry
 
-            if not chosen and audio_formats:
-                chosen = audio_formats[0]
+        audio_params = {"t": API_AUTH_TOKEN}
+        if chosen["format_id"]:
+            audio_params["format_id"] = chosen["format_id"]
+        audio_path = f"/audio/{video_id}?{urlencode(audio_params)}"
 
-            if chosen:
-                selected_url = chosen["url"]
-                selected_format_id = chosen["format_id"]
-                selected_bitrate = chosen["abr"]
-            else:
-                selected_url = info.get("url")
-                selected_format_id = info.get("format_id")
-                selected_bitrate = info.get("abr") or 128
-
-            return {
-                "url": selected_url,
-                "title": info.get("title", "YouTube Audio"),
-                "artist": info.get("uploader", "YouTube"),
-                "duration": info.get("duration", 0),
-                "bitrate": selected_bitrate,
-                "formats": audio_formats,
-                "current_format_id": selected_format_id,
-            }
+        return {
+            "url": chosen["url"],
+            # Browsers (esp. Brave) block direct googlevideo requests from
+            # non-player contexts, so playback must go through localhost.
+            "play_url": f"{str(request.base_url).rstrip('/')}{audio_path}",
+            "title": info.get("title", "YouTube Audio"),
+            "artist": info.get("uploader", "YouTube"),
+            "duration": info.get("duration", 0),
+            "bitrate": chosen["abr"],
+            "formats": ordered_formats,
+            "current_format_id": chosen["format_id"],
+        }
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+def require_media_auth(request: Request, x_savezone_auth: str | None) -> None:
+    """Auth for media endpoints.
+
+    <audio> elements cannot send custom headers, so the token is also
+    accepted as a ?t= query parameter (embedded in play_url).
+    """
+    if x_savezone_auth == API_AUTH_TOKEN:
+        return
+    if request.query_params.get("t") == API_AUTH_TOKEN:
+        return
+    raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+@app.get("/audio/{video_id}")
+def proxy_audio(
+    request: Request,
+    video_id: str,
+    format_id: str | None = None,
+    x_savezone_auth: str | None = Header(default=None),
+):
+    """Stream audio to the browser through the engine.
+
+    The <audio> element cannot fetch googlevideo directly (Brave blocks it),
+    so we pipe from localhost instead. The resolved URL is a progressive
+    (format 18) file with unrestricted access; the client's Range header is
+    forwarded so seeking keeps working when the CDN honors it.
+    """
+    require_media_auth(request, x_savezone_auth)
+    video_id = sanitize_video_id(video_id)
+
+    resolved = resolve_stream_url(video_id, format_id)
+
+    upstream_headers = {"User-Agent": "Mozilla/5.0"}
+    client_range = request.headers.get("range")
+    if client_range:
+        upstream_headers["Range"] = client_range
+
+    try:
+        upstream = urllib.request.urlopen(
+            urllib.request.Request(resolved["url"], headers=upstream_headers),
+            timeout=15,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Upstream fetch failed: {exc}")
+
+    default_ct = "audio/webm" if resolved["ext"] == "webm" else "audio/mp4"
+    content_type = upstream.headers.get("Content-Type", default_ct) or default_ct
+
+    resp_headers = {"Cache-Control": "no-store", "Accept-Ranges": "bytes"}
+    for header in ("Content-Range", "Content-Length"):
+        value = upstream.headers.get(header)
+        if value:
+            resp_headers[header] = value
+
+    def stream_upstream():
+        try:
+            while True:
+                chunk = upstream.read(65536)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            upstream.close()
+
+    return StreamingResponse(
+        stream_upstream(),
+        status_code=206 if upstream.status == 206 else 200,
+        media_type=content_type,
+        headers=resp_headers,
+    )
 
 
 if __name__ == "__main__":
