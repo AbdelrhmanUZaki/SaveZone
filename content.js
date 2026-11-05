@@ -7,6 +7,27 @@
     if (DEBUG) _console.log(...args);
   }
 
+  // YouTube enforces Trusted Types CSP: raw innerHTML assignments from content
+  // scripts throw "requires 'TrustedHTML'". Route them through a policy when
+  // the platform requires one; fall back to plain assignment otherwise.
+  let savezoneHTMLPolicy = null;
+  try {
+    if (typeof trustedTypes !== 'undefined' && trustedTypes.createPolicy) {
+      savezoneHTMLPolicy = trustedTypes.createPolicy('savezone-html', { createHTML: (s) => s });
+    }
+  } catch (e) {
+    debugLog('Trusted Types policy unavailable:', e);
+  }
+
+  function setHTML(el, html) {
+    if (!el) return;
+    if (savezoneHTMLPolicy) {
+      el.innerHTML = savezoneHTMLPolicy.createHTML(html);
+    } else {
+      el.innerHTML = html;
+    }
+  }
+
   let currentVideoId = null;
   let audioElement = null;
   let playerContainer = null;
@@ -170,7 +191,9 @@
       // ignore
     }
     try {
-      el.src = '';
+      // removeAttribute + load() is the spec-recommended teardown: unlike
+      // setting src='' it does NOT fire a phantom MEDIA_ELEMENT_ERROR.
+      el.removeAttribute('src');
       el.dataset.currentUrl = '';
       if (typeof el.load === 'function') el.load();
     } catch (e) {
@@ -235,7 +258,7 @@
             // Only re-fetch for NotSupportedError (actual expired/invalid URL).
             if (e.name === 'AbortError') return;
             debugLog('Cached URL failed, fetching fresh stream:', e.name);
-            audioElement.src = '';
+            audioElement.removeAttribute('src');
             audioElement.dataset.currentUrl = '';
             pendingResumeTime = resumeTime;
             processCurrentVideo(true, getVideoId());
@@ -245,7 +268,8 @@
           pendingResumeTime = resumeTime;
           processCurrentVideo(true, videoId);
         }
-      } else {
+      }
+    } else {
       invalidateNavigationRequest();
       // Scenario 1: Extension turned OFF.
       // Use lastKnownAudioTime (updated by timeupdate) as primary — it's immune
@@ -1111,7 +1135,7 @@
     const updateToggleIcon = (enabled) => {
       toggleBtn.dataset.enabled = enabled ? 'true' : 'false';
       toggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
-      toggleBtn.innerHTML = isLoading ? `
+      setHTML(toggleBtn, isLoading ? `
         <svg class="ytap-spin" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
         </svg>
@@ -1122,7 +1146,7 @@
         '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>'
       }
 	        </svg>
-	      `;
+	      `);
     };
 
     updateToggleIcon(isEnabled);
@@ -1140,13 +1164,13 @@
     downloadBtn.type = 'button';
     downloadBtn.setAttribute('aria-label', 'Download via SaveZone');
     downloadBtn.title = 'Download via SaveZone';
-    downloadBtn.innerHTML = `
+    setHTML(downloadBtn, `
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
         <polyline points="7 10 12 15 17 10"/>
         <line x1="12" y1="15" x2="12" y2="3"/>
       </svg>
-    `;
+    `);
 
     downloadBtn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -1704,7 +1728,7 @@
     overlay.id = 'yt-audio-overlay';
 
     const renderer = overlayStyles[style] || overlayStyles.thumbnail;
-    overlay.innerHTML = renderer(videoId, thumbUrl);
+    setHTML(overlay, renderer(videoId, thumbUrl));
 
     // Inject into the YouTube player container (not document.body)
     const playerEl = document.querySelector('#movie_player, .html5-video-container, ytd-player');
@@ -1741,7 +1765,7 @@
 
     const errorOverlay = document.createElement('div');
     errorOverlay.id = 'yt-audio-error-overlay';
-    errorOverlay.innerHTML = `
+    setHTML(errorOverlay, `
       <style>
         #yt-audio-error-overlay {
           position: absolute;
@@ -1854,7 +1878,7 @@
           <button class="action-btn secondary-btn" id="yt-error-disable-btn">Watch Video Instead</button>
         </div>
       </div>
-    `;
+    `);
 
     playerEl.appendChild(errorOverlay);
 
@@ -2054,7 +2078,9 @@
       if (!data.url) return null;
 
       return {
-        url: data.url,
+        // Prefer the engine-proxied URL — Brave blocks direct googlevideo
+        // fetches from non-player contexts, but never blocks localhost.
+        url: data.play_url || data.url,
         title: data.title,
         artist: data.artist,
         duration: data.duration,
@@ -2112,7 +2138,7 @@
 
     playerContainer = document.createElement('div');
     playerContainer.id = 'yt-audio-player-container';
-    playerContainer.innerHTML = `
+    setHTML(playerContainer, `
       <style>
         #yt-audio-player-container {
           --player-opacity: 1;
@@ -2581,7 +2607,7 @@
           </div>
         </div>
       </div>
-    `;
+    `);
 
     document.body.appendChild(playerContainer);
 
@@ -2675,14 +2701,13 @@
     }
 
     // ── Drag Logic ──
+    // NOTE: initialX/initialY/xOffset/yOffset deliberately use the module-level
+    // vars restored from chrome.storage so the first drag continues from the
+    // saved position instead of snapping back to 0,0.
     const header = playerContainer.querySelector('.ytap-track-header');
     let isDragging = false;
     let currentX;
     let currentY;
-    let initialX;
-    let initialY;
-    let xOffset = 0;
-    let yOffset = 0;
 
     if (header) {
       header.addEventListener('mousedown', dragStart);
@@ -2719,14 +2744,14 @@
       }
     }
 
-    progress.addEventListener('click', (e) => {
+    if (progress) progress.addEventListener('click', (e) => {
       if (!audioElement || !isFinite(audioElement.duration)) return;
       const rect = progress.getBoundingClientRect();
       const pos = (e.clientX - rect.left) / rect.width;
       audioElement.currentTime = Math.max(0, Math.min(pos * audioElement.duration, audioElement.duration));
     });
 
-    volume.addEventListener('input', (e) => {
+    if (volume) volume.addEventListener('input', (e) => {
       if (!audioElement) return;
       const val = parseInt(e.target.value);
       prevVolume = val;
@@ -2742,12 +2767,12 @@
       safeSend({ type: 'VOLUME_SYNCED_FROM_YT', volume: val });
     });
 
-    rewindBtn.addEventListener('click', () => {
+    if (rewindBtn) rewindBtn.addEventListener('click', () => {
       if (!audioElement || !isFinite(audioElement.currentTime)) return;
       audioElement.currentTime = Math.max(0, audioElement.currentTime - 10);
     });
 
-    forwardBtn.addEventListener('click', () => {
+    if (forwardBtn) forwardBtn.addEventListener('click', () => {
       if (!audioElement || !isFinite(audioElement.duration) || !isFinite(audioElement.currentTime)) return;
       audioElement.currentTime = Math.min(audioElement.duration, audioElement.currentTime + 10);
     });
@@ -2919,6 +2944,9 @@
 
     if (!audioElement) {
       audioElement = new Audio();
+      // Listeners must close over THIS element (el), not the mutable global —
+      // events can fire after the element is released and audioElement nulled.
+      const el = audioElement;
       // Do NOT set crossOrigin — it triggers CORS preflight that many YouTube CDN nodes reject
       syncVolumeFromNativeVideo(true);
 
@@ -2926,41 +2954,41 @@
       const sessionVideoId = loadedVideoId;
 
       // Wire all events first, THEN load src (so no events are missed)
-      audioElement.addEventListener('play', () => {
+      el.addEventListener('play', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
-        lastHeartbeatTime = audioElement.currentTime;
+        lastHeartbeatTime = el.currentTime;
         applyPlaybackSpeed(playbackSpeed, false);
         updatePlayIcon(true);
         safeSend({ type: 'TOGGLE_PLAY', isPlaying: true });
 
       });
 
-      audioElement.addEventListener('pause', () => {
+      el.addEventListener('pause', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         updatePlayIcon(false);
         safeSend({ type: 'TOGGLE_PLAY', isPlaying: false });
 
       });
 
-      audioElement.addEventListener('canplay', () => {
+      el.addEventListener('canplay', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         setIsLoading(false);
       });
-      audioElement.addEventListener('waiting', () => {
+      el.addEventListener('waiting', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         setIsLoading(true);
       });
-      audioElement.addEventListener('stalled', () => {
+      el.addEventListener('stalled', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         setIsLoading(true);
       });
 
-      audioElement.addEventListener('playing', () => {
+      el.addEventListener('playing', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         reconnectAttempts = 0;
         streamRetryCount = 0;
         setIsLoading(false);
-        lastHeartbeatTime = audioElement.currentTime;
+        lastHeartbeatTime = el.currentTime;
         audioPlayInitiated = true;
         updateSessionStatus(SESSION_STATUS.PLAYING);
         updatePlayIcon(true);
@@ -2971,17 +2999,17 @@
         clearUserFacingErrorState();
       });
 
-      audioElement.addEventListener('seeking', () => {
+      el.addEventListener('seeking', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
-        lastHeartbeatTime = audioElement.currentTime;
+        lastHeartbeatTime = el.currentTime;
       });
 
-      audioElement.addEventListener('seeked', () => {
+      el.addEventListener('seeked', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
-        lastHeartbeatTime = audioElement.currentTime;
+        lastHeartbeatTime = el.currentTime;
       });
 
-      audioElement.addEventListener('timeupdate', () => {
+      el.addEventListener('timeupdate', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         const progress = getProgressSnapshot();
         renderMiniplayerProgress(progress);
@@ -3009,14 +3037,17 @@
 
       });
 
-      audioElement.addEventListener('ended', () => {
+      el.addEventListener('ended', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
         updatePlayIcon(false);
       });
 
-      audioElement.addEventListener('error', () => {
+      el.addEventListener('error', () => {
         if (sessionToken !== navigationRequestToken || getVideoId() !== sessionVideoId) return;
-        const error = audioElement.error;
+        // Teardown artifacts (cleared src) fire a phantom Empty-src error —
+        // not a real playback failure. Ignore them.
+        if (!el.getAttribute('src')) return;
+        const error = el.error;
         const msg = error ? `Code ${error.code}; Message: ${error.message}` : 'Unknown error event';
         console.error(`[SaveZone:Audio:${sessionToken}] Error | code=${error?.code || 'unknown'} | msg=${msg}`);
 
@@ -3025,7 +3056,7 @@
             reconnectAttempts++;
             const delay = BASE_RETRY_DELAY * Math.pow(2, reconnectAttempts - 1);
             debugLog(`[SaveZone:Audio:${sessionToken}] Mid-stream reconnect ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS} in ${delay}ms`);
-            const currentPos = audioElement.currentTime;
+            const currentPos = el.currentTime;
             setIsLoading(true);
             pendingResumeTime = currentPos;
             loadingVideoId = currentVideoId;

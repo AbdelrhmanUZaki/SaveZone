@@ -293,7 +293,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         durationListened: totalDur,
         history
       }).catch(() => {});
+
+      sendResponse({ success: true });
     });
+
+    return true;
   }
 
   else if (message.type === 'GET_CURRENT_AUDIO') {
@@ -544,7 +548,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  return true;
+  // Unhandled message types: return false so the sender's promise resolves
+  // immediately instead of hanging until "message port closed".
+  return false;
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {

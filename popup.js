@@ -135,7 +135,7 @@ function showRestrictionWarning() {
 function showToast(message, type = 'success', duration = 3000) {
   const container = document.getElementById('toastContainer');
   if (!container) return;
-  
+
   const toast = document.createElement('div');
   const typeClass = type === 'success' ? 'toast-success' : (type === 'error' ? 'toast-error' : '');
   toast.className = `toast ${typeClass}`.trim();
@@ -150,6 +150,35 @@ function showToast(message, type = 'success', duration = 3000) {
     toast.classList.remove('show');
     setTimeout(() => toast.remove(), 400);
   }, duration);
+}
+
+// alert()/confirm()/prompt() are silently disabled in extension popups,
+// so all confirmations go through this inline dialog instead.
+function showConfirmDialog(message, confirmText = 'Confirm', cancelText = 'Cancel') {
+  return new Promise((resolve) => {
+    const dialog = document.getElementById('confirmDialog');
+    const msgEl = document.getElementById('confirmMessage');
+    const okBtn = document.getElementById('confirmOkBtn');
+    const cancelBtn = document.getElementById('confirmCancelBtn');
+    if (!dialog || !msgEl || !okBtn || !cancelBtn) { resolve(false); return; }
+
+    msgEl.textContent = message;
+    okBtn.textContent = confirmText;
+    cancelBtn.textContent = cancelText;
+    dialog.style.display = 'flex';
+
+    const onOk = () => close(true);
+    const onCancel = () => close(false);
+    const close = (result) => {
+      dialog.style.display = 'none';
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      resolve(result);
+    };
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    okBtn.focus();
+  });
 }
 
 // ── Stats ────────────────────────────────────────────────
@@ -638,8 +667,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Reset stats
   if (resetStatsBtn) {
-    resetStatsBtn.addEventListener('click', () => {
-      if (confirm('Delete all listening history and bandwidth statistics? This cannot be undone.')) {
+    resetStatsBtn.addEventListener('click', async () => {
+      const ok = await showConfirmDialog('Delete all listening history and bandwidth statistics? This cannot be undone.', 'Delete');
+      if (ok) {
         chrome.storage.local.remove('usageHistory', () => {
           usageHistory = {};
           calculateFilteredStats(getRefBitrate());
@@ -652,56 +682,94 @@ document.addEventListener('DOMContentLoaded', () => {
   // Clear all settings
   const clearAllSettingsBtn = document.getElementById('clearAllSettingsBtn');
   if (clearAllSettingsBtn) {
-    clearAllSettingsBtn.addEventListener('click', () => {
-      if (confirm('Clear all extension settings and reset to defaults? This cannot be undone.')) {
+    clearAllSettingsBtn.addEventListener('click', async () => {
+      const ok = await showConfirmDialog('Clear all extension settings and reset to defaults? This cannot be undone.', 'Reset');
+      if (ok) {
         chrome.storage.local.clear(() => {
-          alert('All settings cleared. Reload the extension.');
-          window.location.reload();
+          showToast('All settings cleared. Reloading...');
+          setTimeout(() => window.location.reload(), 800);
         });
       }
     });
   }
 
-  // Save path button
+  // Save path button + inline editor (prompt() is disabled in extension popups)
   const changeSavePathBtn = document.getElementById('changeSavePathBtn');
   const savePathDisplay = document.getElementById('savePathDisplay');
+  const savePathEditorRow = document.getElementById('savePathEditorRow');
+  const savePathInput = document.getElementById('savePathInput');
+  const savePathSaveBtn = document.getElementById('savePathSaveBtn');
+  const savePathCancelBtn = document.getElementById('savePathCancelBtn');
+  let currentSavePath = '';
+
   if (changeSavePathBtn) {
     apiFetch('/settings/save_path')
       .then(r => r.json())
       .then(data => {
-        if (savePathDisplay && data.save_path) {
-          const shortPath = data.save_path.split('/').slice(-2).join('/');
-          savePathDisplay.textContent = shortPath;
+        if (data.save_path) {
+          currentSavePath = data.save_path;
+          if (savePathDisplay) {
+            const shortPath = data.save_path.split('/').slice(-2).join('/');
+            savePathDisplay.textContent = shortPath;
+          }
         }
       })
       .catch(() => {
         // Server not running - ignore
       });
-    changeSavePathBtn.addEventListener('click', async () => {
-      const newPath = prompt('Enter download folder path:');
-      if (newPath) {
-        let cleanedPath = newPath.trim();
-        cleanedPath = cleanedPath.replace(/^["']|["']$/g, '');
-        cleanedPath = cleanedPath.replace(/\\/g, '/');
 
-        try {
-          const res = await apiFetch('/settings/save_path', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: cleanedPath })
-          });
-          const data = await res.json();
-          if (data.status === 'ok' && savePathDisplay) {
-            const shortPath = cleanedPath.split('/').slice(-2).join('/');
-            savePathDisplay.textContent = shortPath;
-          } else {
-            alert('Invalid path: ' + (data.message || 'Unknown error'));
-          }
-        } catch (err) {
-          alert('Could not connect to server. Is it running?');
-          console.error(err);
-        }
+    const hideEditor = () => {
+      if (savePathEditorRow) savePathEditorRow.style.display = 'none';
+    };
+
+    const saveNewPath = async () => {
+      let cleanedPath = (savePathInput?.value || '').trim();
+      if (!cleanedPath) {
+        showToast('Please enter a folder path.', 'error');
+        return;
       }
+      cleanedPath = cleanedPath.replace(/^["']|["']$/g, '');
+      cleanedPath = cleanedPath.replace(/\\/g, '/');
+
+      try {
+        const res = await apiFetch('/settings/save_path', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: cleanedPath })
+        });
+        const data = await res.json();
+        if (data.status === 'ok') {
+          currentSavePath = data.save_path || cleanedPath;
+          if (savePathDisplay) {
+            savePathDisplay.textContent = currentSavePath.split('/').slice(-2).join('/');
+          }
+          hideEditor();
+          showToast(`Downloads will save to ${currentSavePath}`);
+        } else {
+          showToast('Invalid path: ' + (data.message || 'Unknown error'), 'error', 4500);
+        }
+      } catch (err) {
+        debugLog(err);
+        showToast('Could not connect to engine. Is it running?', 'error', 4500);
+      }
+    };
+
+    changeSavePathBtn.addEventListener('click', () => {
+      if (!savePathEditorRow || !savePathInput) return;
+      const isHidden = savePathEditorRow.style.display === 'none';
+      savePathEditorRow.style.display = isHidden ? 'flex' : 'none';
+      if (isHidden) {
+        savePathInput.value = currentSavePath || '';
+        savePathInput.focus();
+        savePathInput.select();
+      }
+    });
+
+    savePathSaveBtn?.addEventListener('click', saveNewPath);
+    savePathCancelBtn?.addEventListener('click', hideEditor);
+    savePathInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') saveNewPath();
+      if (e.key === 'Escape') hideEditor();
     });
   }
 
@@ -1313,7 +1381,10 @@ document.addEventListener('DOMContentLoaded', () => {
           const checkData = await checkRes.json();
 
           if (checkData.exists) {
-            const proceed = confirm(`⚠️ File "${filename}" already exists!\n\nIt will be renamed to "${checkData.new_filename}" and re-downloaded.\n\nClick OK to proceed or Cancel to abort.`);
+            const proceed = await showConfirmDialog(
+              `File "${filename}" already exists!\n\nIt will be renamed to "${checkData.new_filename}" and re-downloaded.`,
+              'Download anyway', 'Cancel'
+            );
             if (!proceed) return;
           }
         } catch (e) {
@@ -1339,9 +1410,9 @@ document.addEventListener('DOMContentLoaded', () => {
           }
 
           if (response.status === 'already_exists') {
-            alert('✅ Already downloaded!');
+            showToast('✅ Already downloaded!');
           } else if (response.renamed_old) {
-            alert('⚠️ File already exists. Previous file was renamed (e.g., _old1) and new download started.');
+            showToast('⚠️ Previous file was renamed (e.g., _old1) and new download started.');
 	          } else {
 	            btn.innerHTML = '✓';
 	            btn.style.background = 'var(--accent-success)';
@@ -1826,7 +1897,10 @@ ${isComplete && d.path ? `
           const checkData = await checkRes.json();
 
           if (checkData.exists) {
-            const proceed = confirm(`⚠️ File "${filename}" already exists!\n\nIt will be renamed to "${checkData.new_filename}" and re-downloaded.\n\nClick OK to proceed or Cancel to abort.`);
+            const proceed = await showConfirmDialog(
+              `File "${filename}" already exists!\n\nIt will be renamed to "${checkData.new_filename}" and re-downloaded.`,
+              'Download anyway', 'Cancel'
+            );
             if (!proceed) return;
           }
         } catch (e) {
@@ -1850,9 +1924,9 @@ ${isComplete && d.path ? `
           }
 
           if (response.status === 'already_exists') {
-            alert('✅ Already downloaded!');
+            showToast('✅ Already downloaded!');
           } else if (response.renamed_old) {
-            alert('⚠️ File already exists. Previous file was renamed (e.g., _old1) and new download started.');
+            showToast('⚠️ Previous file was renamed (e.g., _old1) and new download started.');
 	          } else {
 	            btn.textContent = '✓';
 	            btn.style.background = 'var(--accent-success)';
@@ -1898,9 +1972,11 @@ ${isComplete && d.path ? `
       const selectedOption = select.options[select.selectedIndex];
       const audioSize = parseInt(selectedOption.dataset.size) || 0;
       const totalSize = videoSize + audioSize;
-      sizeFinalSpan.textContent = formatBytesAdv(totalSize);
-      sizeFinalSpan.style.color = 'var(--accent-success)';
-      downloadBtn.dataset.id = `${select.dataset.videofid}+bestaudio`;
+      if (sizeFinalSpan) {
+        sizeFinalSpan.textContent = formatBytesAdv(totalSize);
+        sizeFinalSpan.style.color = 'var(--accent-success)';
+      }
+      if (downloadBtn) downloadBtn.dataset.id = `${select.dataset.videofid}+bestaudio`;
 
       select.addEventListener('change', function () {
         const videoSize = parseInt(this.dataset.videosize) || 0;
@@ -1910,11 +1986,13 @@ ${isComplete && d.path ? `
 
         const audioSize = parseInt(selectedOption.dataset.size) || 0;
         const totalSize = videoSize + audioSize;
-        sizeFinalSpan.textContent = formatBytesAdv(totalSize);
-        sizeFinalSpan.style.color = 'var(--accent-success)';
+        if (sizeFinalSpan) {
+          sizeFinalSpan.textContent = formatBytesAdv(totalSize);
+          sizeFinalSpan.style.color = 'var(--accent-success)';
+        }
 
         // Update download button with merged format
-        downloadBtn.dataset.id = `${this.dataset.videofid}+${this.value}`;
+        if (downloadBtn) downloadBtn.dataset.id = `${this.dataset.videofid}+${this.value}`;
       });
     });
   }
