@@ -618,16 +618,45 @@ async def start_download(
                     ACTIVE_DOWNLOADS[dl_id].update({"speed": "Finalizing..."})
 
     def download_task() -> None:
-        fmt = format_id if format_id else "best"
+        # YouTube caps DASH formats (audio-only itags, video-only itags and
+        # merges) at ~700KB without PO tokens — they 403 mid-download. Only
+        # the muxed progressive format (18) is fully downloadable, so every
+        # request is served from it: audio requests get the audio track
+        # extracted to m4a via ffmpeg, video requests get the muxed file.
+        # Mode is decided locally (no network probe): audio itags, bestaudio
+        # or audio-file extensions mean "audio".
+        AUDIO_ITAGS = {
+            "139", "140", "141", "249", "250", "251",
+            "256", "258", "598", "599", "600", "602", "603",
+        }
+        requested_ext = os.path.splitext(safe_filename or "")[1].lower()
+        is_audio_request = requested_ext in {".m4a", ".opus"} or (
+            format_id
+            and all(
+                part == "bestaudio" or part in AUDIO_ITAGS
+                for part in format_id.split("+")
+            )
+        )
+        mode = "audio" if is_audio_request else "video"
+
         ydl_opts = {
             **get_ydl_common_opts(),
-            "format": fmt,
+            "format": "18/bestaudio/best",
             "outtmpl": str(SAVE_PATH / "%(title)s.%(ext)s"),
             "quiet": True,
             "progress_hooks": [progress_hook],
             "postprocessor_hooks": [postprocessor_hook],
             "merge_output_format": "mp4",
         }
+
+        if mode == "audio":
+            ydl_opts["postprocessors"] = [
+                {
+                    "key": "FFmpegExtractAudio",
+                    "preferredcodec": "m4a",
+                    "preferredquality": "0",
+                }
+            ]
 
         if safe_filename:
             base, _ext = os.path.splitext(safe_filename)
@@ -646,6 +675,15 @@ async def start_download(
             if should_finalize:
                 # Resolve the final output path outside the lock to avoid nested lock acquisition.
                 final_path = get_download_final_path(dl_id, safe_filename, video_id)
+                if mode == "audio" and safe_filename and not final_path.exists():
+                    # Audio extraction may change the extension (e.g. .webm
+                    # requested → .m4a extracted); try the known candidates.
+                    base, _ext = os.path.splitext(safe_filename)
+                    for cand_ext in (".m4a", ".mp4", ".webm", ".opus"):
+                        candidate = SAVE_PATH / f"{base}{cand_ext}"
+                        if candidate.exists():
+                            final_path = candidate
+                            break
                 final_size = final_path.stat().st_size if final_path.exists() else 0
 
             with _downloads_lock:
