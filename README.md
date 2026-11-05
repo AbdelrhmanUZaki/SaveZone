@@ -1,132 +1,136 @@
 <p align="center">
-  <img src="icons/icon128.svg" width="128" height="128" alt="SaveZone Logo">
+  <img src="icons/icon128.svg" width="128" height="128" alt="شعار SaveZone">
 </p>
 
-# SaveZone
+# SaveZone 🎧
 
-SaveZone is a Chrome (Chromium) extension that:
-- Plays YouTube as **audio-only** (less bandwidth + less CPU/GPU)
-- Downloads audio/video using a **local engine** (no paid servers)
+> 🇬🇧 عايزها بالإنجليزي؟ اقرأ الـ [README بالإنجليزي](README.en.md)
 
-Key features:
-- In-page controls on YouTube (quick toggle + download button)
-- Global default mode (Audio ON/OFF) with per-tab override
-- Audio player overlay (play/pause, seek, speed, volume)
-- Download manager (audio-only or video; basic + advanced format selection)
-- Merge video + audio formats into a single file when needed (FFmpeg via local engine)
-- Focus Mode options (hide comments/sidebar/shorts/end screens)
+إضافة متصفح (Chromium) بتعمل حاجتين أساسيين:
+- تخليك تتفرج على يوتيوب **بالصوت بس** — توفير باندويدث ومعالج وكرت شاشة
+- تحمّل صوت/فيديو بأي جودة عن طريق **محرك محلي** شغال على جهازك نفسه — من غير أي سيرفرات مدفوعة
 
-The local engine runs on `http://127.0.0.1:18743`.
+## المميزات
 
-> Inspired by [youtube-audio-mode](https://github.com/devahmedadli/youtube-audio-mode) by [Ahmed Nasser](https://github.com/devahmedadli).
+- تحكم جوه صفحة يوتيوب نفسها (زرار تشغيل/إطفاء سريع + زرار تحميل)
+- وضع عام افتراضي (الصوت مفتوح/مقفول) مع إمكانية استثناء تبويبات معينة
+- مشغل صوت عائم (تشغيل/إيقاف، تقديم/تأخير، سرعة التشغيل، الصوت)
+- مدير تحميلات (صوت بس أو فيديو؛ اختيار صيغ بسيط + جدول متقدم)
+- دمج صيغ الفيديو والصوت في ملف واحد لما تحتاج (FFmpeg عن طريق المحرك المحلي)
+- وضع التركيز: إخفاء الكومنتات / الشريط الجانبي / الشورتس / شاشات النهاية
 
----
+المحرك المحلي شغال على `http://127.0.0.1:18743`.
 
-## Requirements
-
-- Chromium browser (Chrome / Edge / Brave / Arc)
-- Python **3.9+**
-- Optional but recommended: `uv` (package manager)
-- Network access on first setup (to install dependencies via `uv sync`, or bootstrap `uv`)
-- Dependency versions are pinned in `uv.lock` — `uv sync` installs the exact known-good set (verified with `yt-dlp 2026.10.26` on 2026-11-05)
+> مستوحاة من مشروع [youtube-audio-mode](https://github.com/devahmedadli/youtube-audio-mode) بتاع [أحمد ناصر](https://github.com/devahmedadli).
 
 ---
 
-## Install
+## المتطلبات
 
-### 1) Load the extension
+- متصفح Chromium (Chrome / Edge / Brave / Arc)
+- بايثون **3.9** أو أحدث
+- `uv` (مدير باكدجات) — اختياري بس موصى بيه بشدة
+- نت أول مرة عشان تتثبت الاعتماديات (عن طريق `uv sync`)
 
-1. Open `chrome://extensions`
-2. Enable Developer mode
-3. Click “Load unpacked”
-4. Select this project folder
-
-### 2) Start the engine
-
-Quick start (with health monitoring / auto-restart):
-- Mac/Linux: `./run_engine.sh`
-- Windows PowerShell: `.\run_engine.ps1`
-
-One-shot foreground (for debugging):
-- Mac/Linux: `./start_audio_engine.sh` or `./run_engine.sh --foreground`
-
-Install as a persistent service:
-- Mac/Linux: `./start_audio_engine.sh --install`
-- Uninstall: `./start_audio_engine.sh --uninstall`
-- Preflight checks: `./start_audio_engine.sh --doctor`
-
-Windows:
-- Temporary: double-click `start_audio_engine.bat`
-- Persistent/uninstall: `start_audio_engine.bat --install` / `start_audio_engine.bat --uninstall`
-
-Linux service notes:
-- Uses `systemd --user` when available.
-- Otherwise falls back to user autostart (cron `@reboot` or XDG desktop autostart).
-
-Offline/locked-down machines:
-- Build the venv once on a machine with network: `uv sync --no-dev`
-- Copy the project (including `.venv`) to the target machine
-- Start without syncing:
-  - Mac/Linux: `./start_audio_engine.sh --no-sync`
-  - Windows: `start_audio_engine.bat --no-sync`
+> 📌 نسخ الاعتماديات **مثبتة في `uv.lock`** — أمر `uv sync` بينزّل نفس النسخ المضمونة اللي اتجربت (آخر تحقق كان بـ `yt-dlp 2026.10.26` يوم 2026-11-05).
 
 ---
 
-## Use
+## التثبيت
 
-- Open a YouTube video
-- Use the extension UI / in-page controls to enable audio-only mode
-- `Global Extension Enable` sets the default mode for newly opened tabs
-- The main popup toggle and in-page toggle are per-tab controls and can override global mode for that tab only
-- Changing global mode does not force-change currently open tabs
-- If global mode is ON, per-tab toggle is ON by default (unless that tab has a manual override)
-- Example: set global ON, then turn one tab OFF to watch video normally in that tab only
-- Example: set global OFF, then turn one tab ON to enable audio mode only in that tab
-- Use the download UI to fetch audio/video formats
+### ١) حمّل الإضافة في المتصفح
+
+1. افتح `chrome://extensions`
+2. فعّل **Developer mode** (وضع المطوّر)
+3. اضغط **Load unpacked** (تحميل غير مضغوط)
+4. اختار فولدر المشروع ده
+
+### ٢) شغّل المحرك
+
+التشغيل السريع (مع مراقبة صحة السيرفر وإعادة تشغيل تلقائية):
+- ماك/لينكس: `./run_engine.sh`
+- ويندوز PowerShell: `.\run_engine.ps1`
+
+تشغيل مرة واحدة في الوضع الظاهر (للتجريب):
+- ماك/لينكس: `./start_audio_engine.sh` أو `./run_engine.sh --foreground`
+
+التثبيت كخدمة دائمة في الخلفية (بتفتح مع تشغيل الجهاز):
+- ماك/لينكس: `./start_audio_engine.sh --install`
+- إلغاء التثبيت: `./start_audio_engine.sh --uninstall`
+- فحص شامل للمتطلبات: `./start_audio_engine.sh --doctor`
+
+ويندوز:
+- مؤقت: دبل كليك على `start_audio_engine.bat`
+- دائم/إلغاء: `start_audio_engine.bat --install` / `start_audio_engine.bat --uninstall`
+
+ملاحظات خدمة لينكس:
+- بيستخدم `systemd --user` لو متاح
+- لو مش متاح، بيترجع لطرق التشغيل التلقائي العادية (cron `@reboot` أو XDG autostart)
+
+أجهزة من غير نت (أو مقفولة):
+- ابنِ البيئة مرة على جهاز فيه نت: `uv sync --no-dev`
+- انسخ المشروع كله (بما فيه `.venv`) للجهاز التاني
+- شغّل من غير sync:
+  - ماك/لينكس: `./start_audio_engine.sh --no-sync`
+  - ويندوز: `start_audio_engine.bat --no-sync`
 
 ---
 
-## Troubleshooting
+## الاستخدام
 
-- “Engine offline” in the extension: start the engine (`./start_audio_engine.sh`) or install it (`./start_audio_engine.sh --install`).
-- Port `18743` already in use: stop the existing engine (`./start_audio_engine.sh --uninstall` or `start_audio_engine.bat --uninstall`) or free the port.
-- `uv` not found:
-  - Install `uv` yourself, or
-  - Bootstrap it:
-    - Mac/Linux: `./start_audio_engine.sh --bootstrap-uv` (requires `curl` + network)
-    - Windows: `start_audio_engine.bat --bootstrap-uv` (requires PowerShell + network)
-- Downloads fail with `HTTP 403` / stop mid-way, or quality drops to 360p: YouTube periodically tightens streaming access (an ongoing cat-and-mouse since 2024). Update the pinned `yt-dlp` and restart the engine:
+- افتح فيديو يوتيوب
+- استخدم واجهة الإضافة أو الأزرار اللي جوه الصفحة لتشغيل وضع الصوت
+- `Global Extension Enable` بيحدد الوضع الافتراضي للتبويبات الجديدة
+- زرار البوب أب الرئيسي والزرار اللي جوه الصفحة دي تحكم **لهذا التبويب بس** — ممكن يخالف الوضع العام
+- تغيير الوضع العام مش بيغيّر التبويبات المفتوحة حاليًا
+- مثال: خلّي الوضع العام مفتوح، وقفله في تبويب واحد بس عشان تتفرج فيه بالفيديو عادي
+- مثال تاني: خلّي الوضع العام مقفول، وافتحه في تبويب واحد بس
+- استخدم واجهة التحميل عشان تجيب صيغ الصوت أو الفيديو
+
+---
+
+## حل المشاكل
+
+- **"Engine offline" في الإضافة**: شغّل المحرك (`./start_audio_engine.sh`) أو ثبّته كخدمة (`./start_audio_engine.sh --install`).
+- **البورت `18743` مشغول**: وقّف المحرك الشغال (`./start_audio_engine.sh --uninstall` أو `start_audio_engine.bat --uninstall`) أو حرر البورت.
+- **`uv` مش موجود**:
+  - ثبّته بنفسك، أو
+  - خليه السكريبت يثبّته:
+    - ماك/لينكس: `./start_audio_engine.sh --bootstrap-uv` (محتاج `curl` + نت)
+    - ويندوز: `start_audio_engine.bat --bootstrap-uv` (محتاج PowerShell + نت)
+- **التحميلات بتفشل بـ `HTTP 403` / بتقف في نصها / الجودة نزلت 360p**:
+  ده معناه إن يوتيوب ضيّقت الوصول تاني (حرب مستمرة من 2024 بينهم وبين أدوات التحميل). حدّث نسخة `yt-dlp` المثبتة وأعد تشغيل المحرك:
   ```bash
   uv lock --upgrade-package yt-dlp && uv sync --no-dev
-  # then restart the engine (e.g. systemctl --user restart youtube-audio-engine)
+  # وبعدين إعادة تشغيل المحرك (مثلًا: systemctl --user restart youtube-audio-engine)
   ```
-  Until an update lands, the engine automatically falls back to the always-accessible 360p source, so downloads keep working (with ffmpeg audio extraction for audio-only requests).
-- Downloads not starting: confirm the engine is running and check `engine.log` (firewall/antivirus can block localhost on some systems).
+  لحد ما التحديث يوصل، المحرك بينزل تلقائيًا للمصدر اللي دايمًا شغال (360p) — يعني التحميل مش بيفشل خالص، بس جودته بتقل (مع استخراج الصوت بـ ffmpeg لطلبات الصوت).
+- **التحميل مش بيبدأ خالص**: اتأكد إن المحرك شغال وبص على `engine.log` (الفايرول/الأنتي فايرس ممكن يمنع localhost على بعض الأنظمة).
 
-Logs:
-- Engine output: `engine.log`
-- Restart monitor: `restart.log`
-
----
-
-## Architecture (high-level)
-
-- Chrome MV3 extension (popup UI + content scripts on YouTube)
-- Local FastAPI/uvicorn engine on `127.0.0.1:18743` (`yt-dlp`, FFmpeg via `imageio-ffmpeg`):
-  - `/stream/{id}` — resolves a playback source and returns a localhost `play_url`
-  - `/audio/{id}` — streams audio to the browser **through localhost**: browsers block direct googlevideo requests from extension contexts, and DASH audio arrives as fragmented MP4 that a plain `<audio>` element cannot decode
-  - Streaming always uses the muxed progressive format (itag 18, via the android client) — the most reliably accessible source
-  - Downloads use the user's requested quality and automatically fall back to itag 18 (with ffmpeg audio extraction) if YouTube blocks access again
-  - `/start_download` + `/downloads/*` — the download manager (progress, pause/resume/cancel, history)
+اللوجات:
+- تشغيل المحرك: `engine.log`
+- مراقب إعادة التشغيل: `restart.log`
 
 ---
 
-## Development
+## المعمارية (بشكل مبسّط)
 
-- Run tests: `uv run pytest`
+- إضافة Chrome MV3 (واجهة بوب أب + سكريبتات جوه صفحات يوتيوب)
+- محرك محلي FastAPI/uvicorn على `127.0.0.1:18743` (بيستخدم `yt-dlp` و FFmpeg عن طريق `imageio-ffmpeg`):
+  - `/stream/{id}` — بيجهّز مصدر التشغيل وبيرجّع `play_url` محلي
+  - `/audio/{id}` — بيوصّل الصوت للمتصفح **عبر الـ localhost**: المتصفحات بتحجب طلبات googlevideo المباشرة من الإضافات، وصيغ DASH بتوصل مجزأة والمتصفح مش بيشغلها في `<audio>` عادي
+  - التشغيل (الستريمينج) دايمًا بياخد الصيغة المدمجة القديمة (itag 18 عن طريق android client) — أكثر مصدر موثوق في الوصول
+  - التحميلات بتاخد الجودة اللي طلبتها، ولو يوتيوب حجبها بتقع تلقائيًا على itag 18 (مع استخراج الصوت بـ ffmpeg)
+  - `/start_download` + `/downloads/*` — مدير التحميلات (التقدم، إيقاف/استكمال/إلغاء، السجل)
 
 ---
 
-## License
+## للتطوير
 
-See [LICENSE](LICENSE) for details.
+- تشغيل الاختبارات: `uv run pytest`
+
+---
+
+## الترخيص
+
+شوف [LICENSE](LICENSE) للتفاصيل.
