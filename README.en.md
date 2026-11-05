@@ -4,7 +4,7 @@
 
 # SaveZone
 
-> 🇪🇬 بالعربي المصري؟ اقرأ الـ [README بالعربي](README.md)
+> 🇪🇬 **بالعربي المصري؟** اقرأ الـ [README بالعربي](README.md) ←
 
 SaveZone is a Chrome (Chromium) extension that:
 - Plays YouTube as **audio-only** (less bandwidth + less CPU/GPU)
