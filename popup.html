@@ -124,6 +124,7 @@
         </div>
         <div class="download-error" id="downloadError" style="display: none;"></div>
         <div id="dlBasicContent">
+          <button id="playlistDownloadBtn" style="display:none; width:100%; background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:var(--radius-sm); padding:6px 8px; font-size:10px; cursor:pointer; margin-bottom:6px;">⬇️ Download full playlist <span id="playlistKindLabel" style="color:var(--text-muted)">(audio)</span></button>
           <div class="dl-basic-subtabs">
             <button class="dl-basic-subtab active" id="dlBasicTabVideo">📹 Video</button>
             <button class="dl-basic-subtab" id="dlBasicTabAudio">🎵 Audio</button>
@@ -411,6 +412,19 @@
     </div>
 
 
+
+    <!-- Playlist Batches Section -->
+    <div class="active-downloads" id="playlistBatches" style="display: none;">
+      <div class="active-downloads-header">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M3 6h18M3 12h18M3 18h10" />
+        </svg>
+        <span>Playlists</span>
+      </div>
+      <div class="active-downloads-list" id="playlistBatchesList">
+        <!-- Populated by JS -->
+      </div>
+    </div>
 
     <!-- Active Downloads Section -->
     <div class="active-downloads" id="activeDownloads" style="display: none;">

@@ -15,6 +15,7 @@ Key features:
 - Global default mode (Audio ON/OFF) with per-tab override
 - Audio player overlay (play/pause, seek, speed, volume)
 - Download manager (audio-only or video; basic + advanced format selection)
+- **Full-playlist downloads** — one click downloads every video in order into a numbered folder named after the playlist; the batch lives in the engine, so closing the browser doesn't stop it
 - Merge video + audio formats into a single file when needed (FFmpeg via local engine)
 - Focus Mode options (hide comments/sidebar/shorts/end screens)
 
@@ -85,6 +86,7 @@ Offline/locked-down machines:
 - Example: set global ON, then turn one tab OFF to watch video normally in that tab only
 - Example: set global OFF, then turn one tab ON to enable audio mode only in that tab
 - Use the download UI to fetch audio/video formats
+- Videos inside a playlist show a **"Download full playlist"** button — the kind (audio/video) follows the sub-tab you're on, videos download in order into their own folder, and closing the popup doesn't stop the batch
 
 ---
 

@@ -511,10 +511,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   else if (message.type === 'GET_ACTIVE_DOWNLOADS') {
-    apiFetch('/downloads/status')
-      .then(r => r.json())
-      .then(data => sendResponse({ downloads: data.downloads || [], engineOffline: false }))
-      .catch((e) => sendResponse({ downloads: [], engineOffline: isEngineUnreachableError(e) }));
+    Promise.allSettled([
+      apiFetch('/downloads/status').then(r => r.json()),
+      apiFetch('/playlist/batches').then(r => r.json()),
+    ])
+      .then(([dlResult, batchResult]) => {
+        const dlData = dlResult.status === 'fulfilled' ? dlResult.value : null;
+        const batchData = batchResult.status === 'fulfilled' ? batchResult.value : null;
+        sendResponse({
+          downloads: dlData?.downloads || [],
+          batches: batchData?.batches || [],
+          engineOffline: dlResult.status === 'rejected'
+        });
+      });
     return true;
   }
 

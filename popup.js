@@ -14,6 +14,7 @@ let currentFilterRange = 'all';
 let isMuted = false;
 let previousVolume = 100;
 let isRestricted = false;
+let currentPlaylistId = null;
 const API_BASE = 'http://127.0.0.1:18743';
 const API_AUTH_TOKEN = 'savezone-local-2026';
 const QUICK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2', '3'];
@@ -1174,22 +1175,34 @@ document.addEventListener('DOMContentLoaded', () => {
     downloadError.style.display = 'none';
 
     let videoId = currentAudioInfo?.videoId;
-    if (!videoId) {
+    let tabUrl = null;
+    {
       const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (activeTab?.url) {
-        try {
-          const url = activeTab.url;
-          const urlObj = new URL(url);
-          videoId = urlObj.searchParams.get('v');
-          if (!videoId) {
-            const path = urlObj.pathname;
-            const shortsMatch = path.match(/\/shorts\/([a-zA-Z0-9_-]{11})/);
-            const embedMatch = path.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
-            videoId = shortsMatch?.[1] || embedMatch?.[1];
-          }
-        } catch (e) { }
-      }
+      if (activeTab?.url) tabUrl = activeTab.url;
     }
+    if (!videoId && tabUrl) {
+      try {
+        const urlObj = new URL(tabUrl);
+        videoId = urlObj.searchParams.get('v');
+        if (!videoId) {
+          const path = urlObj.pathname;
+          const shortsMatch = path.match(/\/shorts\/([a-zA-Z0-9_-]{11})/);
+          const embedMatch = path.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
+          videoId = shortsMatch?.[1] || embedMatch?.[1];
+        }
+      } catch (e) { }
+    }
+
+    // Playlist detection (independent of video detection).
+    currentPlaylistId = null;
+    try {
+      if (tabUrl) {
+        const u = new URL(tabUrl);
+        const listParam = u.searchParams.get('list');
+        if (listParam && listParam !== 'WL') currentPlaylistId = listParam;
+      }
+    } catch (e) { }
+    updatePlaylistButton();
 
     if (!videoId) {
       downloadLoading.style.display = 'none';
@@ -1600,7 +1613,10 @@ document.addEventListener('DOMContentLoaded', () => {
         setEngineConnectivity(true);
       }
 
-      const activeList = downloads.filter(d => d.state === 'in_progress' || d.state === 'paused');
+      updatePlaylistBatches(response?.batches || [], downloads);
+
+      // Batch-owned downloads are represented in the batch card instead.
+      const activeList = downloads.filter(d => (d.state === 'in_progress' || d.state === 'paused') && !d.batch_id);
       const historyList = downloads.filter(d => ['finished', 'cancelled', 'error', 'already_exists'].includes(d.state));
 
       const buildActiveHtml = (list) => list.map(d => {
@@ -1745,8 +1761,11 @@ ${isComplete && d.path ? `
         });
       });
 
+	      const hasActiveBatches = (window._lastBatches || []).some(
+            b => b.state === 'running' || b.state === 'paused'
+          );
 	      return {
-	        hasActiveDownloads: activeList.length > 0,
+	        hasActiveDownloads: activeList.length > 0 || hasActiveBatches,
 	        activeCount: activeList.length,
 	        historyCount: historyList.length
 	      };
@@ -1757,6 +1776,135 @@ ${isComplete && d.path ? `
 		      return { hasActiveDownloads: false, activeCount: 0, historyCount: 0, transientError: true };
 		    }
 		  }
+  // ── Playlist batch downloads ─────────────────────────────────────────
+
+  function updatePlaylistButton() {
+    const btn = document.getElementById('playlistDownloadBtn');
+    const label = document.getElementById('playlistKindLabel');
+    if (!btn) return;
+    btn.style.display = currentPlaylistId ? 'block' : 'none';
+    const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
+    if (label) label.textContent = audioActive ? '(audio)' : '(video)';
+  }
+
+  function wirePlaylistButton() {
+    const btn = document.getElementById('playlistDownloadBtn');
+    if (!btn) return;
+
+    btn.addEventListener('click', async () => {
+      if (!currentPlaylistId) return;
+      const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
+      const kind = audioActive ? 'audio' : 'video';
+      const ok = await showConfirmDialog(
+        'Download the full playlist?\n\nVideos download in order into a folder named after the playlist.\nYou can close this popup — the engine keeps going.',
+        'Start', 'Cancel'
+      );
+      if (!ok) return;
+
+      try {
+        const res = await apiFetch('/playlist/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ playlist_id: currentPlaylistId, kind })
+        });
+        const data = await res.json();
+        if (res.ok && data.batch_id) {
+          showToast(`Playlist started — ${data.total} videos`);
+          startDownloadsPolling({ immediate: true, optimisticActive: true });
+        } else {
+          showToast('Playlist failed: ' + (data.detail || 'unknown error'), 'error', 4500);
+        }
+      } catch (e) {
+        debugLog(e);
+        showToast('Could not reach the engine. Is it running?', 'error', 4500);
+      }
+    });
+
+    // Keep the (audio)/(video) label in sync with the active sub-tab.
+    for (const tabId of ['dlBasicTabVideo', 'dlBasicTabAudio']) {
+      document.getElementById(tabId)?.addEventListener('click', updatePlaylistButton);
+    }
+  }
+  wirePlaylistButton();
+
+  function updatePlaylistBatches(batches, downloads) {
+    window._lastBatches = batches;
+    const section = document.getElementById('playlistBatches');
+    const list = document.getElementById('playlistBatchesList');
+    if (!section || !list) return;
+
+    if (!batches.length) {
+      section.style.display = 'none';
+      list.innerHTML = '';
+      return;
+    }
+    section.style.display = 'block';
+
+    const dlById = new Map((downloads || []).map(d => [d.id, d]));
+    const TERMINAL = ['finished', 'cancelled'];
+
+    list.innerHTML = batches.map(b => {
+      const stats = b.stats || { done: 0, failed: 0, total: 0 };
+      const safeTitle = escapeHTML(b.title || 'Playlist');
+      const current = (b.entries || []).find(e => e.status === 'downloading');
+      const currentDl = current?.dl_id ? dlById.get(current.dl_id) : null;
+      const percent = currentDl && !isNaN(currentDl.percent) ? currentDl.percent : null;
+      const failedStr = stats.failed > 0 ? ` · <span style="color:var(--accent-danger)">${stats.failed} ✗</span>` : '';
+      const chipColor = b.state === 'running' ? 'var(--accent-success)'
+        : (b.state === 'paused' ? '#ffa500' : 'var(--text-muted)');
+
+      const currentLine = current
+        ? `<div class="active-download-name" dir="auto" title="${escapeHTML(current.title)}" style="font-size:9px; color:var(--text-muted); margin:2px 0;">${escapeHTML(current.title)}</div>
+           ${percent !== null ? `
+           <div class="active-download-progress">
+             <div class="active-download-bar"><div class="active-download-fill" style="width:${percent}%"></div></div>
+             <span class="active-download-percent">${percent}%</span>
+           </div>` : ''}`
+        : '';
+
+      let buttons = '';
+      if (b.state === 'running') {
+        buttons = `<button class="dl-pause-btn" data-batch-pause="${b.id}">⏸</button>
+                   <button class="dl-cancel-btn" data-batch-cancel="${b.id}">✕</button>`;
+      } else if (b.state === 'paused') {
+        buttons = `<button class="dl-resume-btn" data-batch-resume="${b.id}">▶</button>
+                   <button class="dl-cancel-btn" data-batch-cancel="${b.id}">✕</button>`;
+      }
+
+      return `
+        <div class="active-download-item">
+          <div class="active-download-name" dir="auto" title="${safeTitle}">${safeTitle}
+            <span style="color:${chipColor}; font-size:9px;"> · ${b.state}</span>
+          </div>
+          <div style="font-size:9px; color:var(--text-secondary);">${stats.done}/${stats.total} ✓${failedStr}</div>
+          ${currentLine}
+          <div style="display:flex; gap:6px; justify-content:flex-end; margin-top:4px;">${buttons}</div>
+        </div>`;
+    }).join('');
+
+    list.querySelectorAll('[data-batch-cancel]').forEach(el =>
+      el.addEventListener('click', () => {
+        apiFetch(`/playlist/batches/${el.dataset.batchCancel}/cancel`, { method: 'POST' })
+          .then(() => startDownloadsPolling({ immediate: true }))
+          .catch(() => {});
+      })
+    );
+    list.querySelectorAll('[data-batch-pause]').forEach(el =>
+      el.addEventListener('click', () => {
+        apiFetch(`/playlist/batches/${el.dataset.batchPause}/pause`, { method: 'POST' })
+          .then(() => startDownloadsPolling({ immediate: true }))
+          .catch(() => {});
+      })
+    );
+    list.querySelectorAll('[data-batch-resume]').forEach(el =>
+      el.addEventListener('click', () => {
+        apiFetch(`/playlist/batches/${el.dataset.batchResume}/resume`, { method: 'POST' })
+          .then(() => startDownloadsPolling({ immediate: true }))
+          .catch(() => {});
+      })
+    );
+  }
+
   let advSortColumn = 'quality';
   let advSortDirection = 'desc';
   let advSubTab = 'video';
