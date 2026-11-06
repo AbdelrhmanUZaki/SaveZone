@@ -913,7 +913,12 @@ def playlist_batch_worker(batch_id: str) -> None:
 
     entries = batch["entries"]
     width = len(str(len(entries)))
-    fmt = batch["format_id"] or ("bestaudio" if batch["kind"] == "audio" else "best")
+    # Audio batches prefer m4a/AAC for compatibility — matching what the
+    # single-download "Best" picks — falling back to opus if a video has
+    # no m4a stream. (Plain "bestaudio" grabs opus/webm instead.)
+    fmt = batch["format_id"] or (
+        "bestaudio[ext=m4a]/bestaudio" if batch["kind"] == "audio" else "best"
+    )
     ext = ".m4a" if batch["kind"] == "audio" else ".mp4"
     batch_dir = Path(batch["dir"])
 
