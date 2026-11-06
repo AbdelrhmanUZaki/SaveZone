@@ -1831,7 +1831,6 @@ ${isComplete && d.path ? `
   }
 
   let plKind = 'audio';
-  let plSelectedEntry = null;
   let plInfo = null;
 
   function setupPlaylistPageUI() {
@@ -1876,28 +1875,33 @@ ${isComplete && d.path ? `
     })();
   }
 
-  async function fetchPlaylistInfo(playlistId) {
-    const TTL_MS = 60 * 60 * 1000; // playlists rarely change — 1 hour
-    // Memory cache first (instant within a popup session)…
-    let info = playlistInfoCache.get(playlistId);
-    if (info && (Date.now() - info.ts) < TTL_MS) return info;
-    // …then the persistent cache (instant across popup reopens)…
+  async function fetchPlaylistInfo(playlistId, force = false) {
+    // Cached until the user explicitly presses ↻ — playlists rarely change
+    // and re-resolving costs seconds on YouTube's slow days.
+    const storageKey = `pl_info_v1_${playlistId}`;
+    if (!force) {
+      // Memory cache first (instant within a popup session)…
+      const mem = playlistInfoCache.get(playlistId);
+      if (mem) return mem;
+      // …then the persistent cache (instant across popup reopens).
+      try {
+        const stored = await chrome.storage.local.get(storageKey);
+        const entry = stored && stored[storageKey];
+        if (entry && entry.data) {
+          playlistInfoCache.set(playlistId, entry.data);
+          return entry.data;
+        }
+      } catch (e) { /* storage is best-effort */ }
+    } else {
+      playlistInfoCache.delete(playlistId);
+      try { chrome.storage.local.remove(storageKey); } catch (e) { /* ignore */ }
+    }
     try {
-      const storageKey = `pl_info_v1_${playlistId}`;
-      const stored = await chrome.storage.local.get(storageKey);
-      const entry = stored && stored[storageKey];
-      if (entry && (Date.now() - entry.ts) < TTL_MS) {
-        info = entry.data;
-        playlistInfoCache.set(playlistId, info);
-        return info;
-      }
-    } catch (e) { /* storage is best-effort */ }
-    // …then the engine.
-    try {
-      const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(playlistId)}`);
+      const refreshParam = force ? '&refresh=true' : '';
+      const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(playlistId)}${refreshParam}`);
       const data = await res.json();
       if (!res.ok || typeof data.count !== 'number') return null;
-      info = {
+      const info = {
         title: data.title,
         count: data.count,
         audio_formats: data.audio_formats || [],
@@ -1906,7 +1910,7 @@ ${isComplete && d.path ? `
       };
       playlistInfoCache.set(playlistId, info);
       try {
-        chrome.storage.local.set({ [`pl_info_v1_${playlistId}`]: { data: info, ts: info.ts } });
+        chrome.storage.local.set({ [storageKey]: { data: info, ts: info.ts } });
       } catch (e) { /* best-effort */ }
       return info;
     } catch (e) {
@@ -1941,35 +1945,33 @@ ${isComplete && d.path ? `
     const fmts = plKind === 'audio' ? plInfo.audio_formats : plInfo.video_formats;
     if (!fmts.length) {
       list.innerHTML = '<div style="font-size:9px; color:var(--text-muted); text-align:center; padding:8px;">No formats available</div>';
-      plSelectedEntry = null;
       return;
     }
-    // Default selection: for audio prefer m4a (matches the single-download
-    // "Best" pick); for video take the top quality.
-    const defaultIdx = plKind === 'audio'
-      ? Math.max(0, fmts.findIndex(f => f.ext === 'm4a'))
-      : 0;
-    plSelectedEntry = fmts[defaultIdx] || fmts[0];
 
-    list.innerHTML = fmts.map((f, idx) => {
+    // Each quality row carries its own download button — same shape as the
+    // single-video basic tab.
+    list.innerHTML = fmts.map(f => {
       const per = plEstimateFor(f);
       const total = per * (plInfo.count || 0);
       const perStr = per > 0 ? `≈ ${formatBytes(per)}/video` : '';
-      const totalStr = total > 0 ? `· ≈ ${formatBytes(total)} total` : '';
+      const totalStr = total > 0 ? ` · ≈ ${formatBytes(total)} total` : '';
       return `
-        <div class="pl-quality-row ${idx === defaultIdx ? 'selected' : ''}" data-pl-fmt="${f.format_id}">
-          <span class="pl-dot"></span>
-          <span style="font-size:10px; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHTML(f.quality_label || f.format_id)} <span style="color:var(--text-muted);">· ${escapeHTML(f.ext || '')}</span></span>
-          <span style="margin-left:auto; font-size:8px; color:var(--text-muted); white-space:nowrap;">${perStr} ${totalStr}</span>
+        <div class="pl-quality-row" data-pl-fmt="${f.format_id}">
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:10px; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHTML(f.quality_label || f.format_id)} <span style="color:var(--text-muted);">· ${escapeHTML(f.ext || '')}</span></div>
+            <div style="font-size:8px; color:var(--text-muted); white-space:nowrap;">${perStr}${totalStr}</div>
+          </div>
+          <button class="dl-btn-basic" data-pl-dl="${f.format_id}" title="Download playlist in this quality" style="flex-shrink:0;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </button>
         </div>`;
     }).join('');
 
-    list.querySelectorAll('.pl-quality-row').forEach(row =>
-      row.addEventListener('click', () => {
-        list.querySelectorAll('.pl-quality-row').forEach(r => r.classList.remove('selected'));
-        row.classList.add('selected');
-        const fid = row.dataset.plFmt;
-        plSelectedEntry = fmts.find(f => String(f.format_id) === String(fid)) || null;
+    list.querySelectorAll('[data-pl-dl]').forEach(btn =>
+      btn.addEventListener('click', () => {
+        const fid = btn.dataset.plDl;
+        const entry = fmts.find(f => String(f.format_id) === String(fid));
+        if (entry) startPlaylistBatch(entry);
       })
     );
   }
@@ -1987,12 +1989,11 @@ ${isComplete && d.path ? `
     if (hero) hero.style.display = 'none';
   }
 
-  async function startPlaylistBatch() {
-    if (!currentPlaylistId || !plInfo || !plSelectedEntry) {
+  async function startPlaylistBatch(entry) {
+    if (!currentPlaylistId || !plInfo || !entry) {
       showToast('Pick a quality first', 'error', 3000);
       return;
     }
-    const entry = plSelectedEntry;
     const formatId = plKind === 'audio'
       ? String(entry.format_id)
       : (entry.has_audio ? String(entry.format_id) : `${entry.format_id}+bestaudio`);
@@ -2033,11 +2034,26 @@ ${isComplete && d.path ? `
     // Picker controls.
     document.getElementById('plKindAudio')?.addEventListener('click', () => setPlKind('audio'));
     document.getElementById('plKindVideo')?.addEventListener('click', () => setPlKind('video'));
-    document.getElementById('plStartBtn')?.addEventListener('click', startPlaylistBatch);
     document.getElementById('plBackBtn')?.addEventListener('click', async () => {
       restoreFormatPageUI();
       updatePlaylistButton();
       await fetchAndRenderFormats();
+    });
+
+    // Explicit re-resolve: clears every cache layer and refetches.
+    document.getElementById('plRefreshBtn')?.addEventListener('click', async () => {
+      if (!currentPlaylistId) return;
+      const countEl = document.getElementById('playlistHeroCount');
+      if (countEl) countEl.textContent = 'Re-resolving…';
+      const info = await fetchPlaylistInfo(currentPlaylistId, true);
+      if (!info) {
+        if (countEl) countEl.textContent = 'Could not resolve — is the engine running?';
+        return;
+      }
+      const titleEl = document.getElementById('playlistHeroTitle');
+      if (titleEl) titleEl.textContent = info.title;
+      if (countEl) countEl.textContent = `${info.count} videos`;
+      renderPlQuality();
     });
   }
   wirePlaylistButton();

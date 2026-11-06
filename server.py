@@ -422,7 +422,9 @@ PLAYLIST_INFO_TTL_SECONDS = 3600
 
 @app.get("/playlist/info")
 async def playlist_info(
-    playlist_id: str, x_savezone_auth: str | None = Header(default=None),
+    playlist_id: str,
+    refresh: bool = False,
+    x_savezone_auth: str | None = Header(default=None),
 ):
     """Resolve title + count + a representative format list so the popup
     can offer quality choice with estimated sizes.
@@ -430,16 +432,17 @@ async def playlist_info(
     ONE extraction: resolve only the first playlist entry in full
     (non-flat, playlist_items="1") — it carries the formats — while
     playlist_count reports the total. Falls back to a flat extraction
-    when the count is missing. Cached for an hour (extraction can take
-    many seconds on YouTube's bad days).
+    when the count is missing. Served from cache until it expires OR
+    the client passes refresh=true (explicit re-resolve).
     """
     require_auth(x_savezone_auth)
     playlist_id = sanitize_playlist_id(playlist_id)
 
-    with _playlist_info_cache_lock:
-        cached = _playlist_info_cache.get(playlist_id)
-        if cached and (time.time() - cached["ts"]) < PLAYLIST_INFO_TTL_SECONDS:
-            return cached["payload"]
+    if not refresh:
+        with _playlist_info_cache_lock:
+            cached = _playlist_info_cache.get(playlist_id)
+            if cached and (time.time() - cached["ts"]) < PLAYLIST_INFO_TTL_SECONDS:
+                return cached["payload"]
 
     title: str | None = None
     count: int | None = None

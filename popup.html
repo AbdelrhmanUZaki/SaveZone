@@ -125,16 +125,20 @@
         <div class="download-error" id="downloadError" style="display: none;"></div>
         <div id="dlBasicContent">
           <div id="playlistHero" style="display:none; padding:14px 10px; border:1px solid var(--border-subtle); border-radius:var(--radius-md); background:var(--bg-elevated); margin-bottom:8px;">
-            <div style="text-align:center; font-size:24px; margin-bottom:6px;">🎼</div>
-            <div id="playlistHeroTitle" dir="auto" style="text-align:center; font-size:11px; font-weight:600; color:var(--text-primary); margin-bottom:3px;">Playlist</div>
-            <div id="playlistHeroCount" style="text-align:center; font-size:9px; color:var(--text-muted); margin-bottom:10px;">Resolving…</div>
-            <div style="display:flex; gap:4px; margin-bottom:8px;">
+            <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:8px;">
+              <div style="flex:1; text-align:center;">
+                <div style="font-size:24px; margin-bottom:6px;">🎼</div>
+                <div id="playlistHeroTitle" dir="auto" style="font-size:11px; font-weight:600; color:var(--text-primary); margin-bottom:3px;">Playlist</div>
+                <div id="playlistHeroCount" style="font-size:9px; color:var(--text-muted);">Resolving…</div>
+              </div>
+              <button id="plRefreshBtn" title="Re-resolve playlist" style="background:var(--bg-primary); border:1px solid var(--border-subtle); color:var(--text-secondary); border-radius:var(--radius-sm); padding:4px 7px; font-size:11px; cursor:pointer; flex-shrink:0;">↻</button>
+            </div>
+            <div style="display:flex; gap:4px; margin:10px 0 8px;">
               <button id="plKindAudio" class="pl-kind-btn active">🎵 Audio</button>
               <button id="plKindVideo" class="pl-kind-btn">🎬 Video</button>
             </div>
-            <div id="plQualityList" style="display:flex; flex-direction:column; gap:4px; max-height:180px; overflow-y:auto; margin-bottom:10px;"></div>
-            <button id="plStartBtn" style="width:100%; background:var(--accent-primary); border:1px solid var(--accent-primary); color:#fff; border-radius:var(--radius-sm); padding:8px; font-size:11px; cursor:pointer;">⬇️ Download Playlist</button>
-            <button id="plBackBtn" style="display:none; width:100%; background:none; border:none; color:var(--text-muted); font-size:9px; cursor:pointer; margin-top:6px;">← Back to formats</button>
+            <div id="plQualityList" style="display:flex; flex-direction:column; gap:4px; max-height:220px; overflow-y:auto;"></div>
+            <button id="plBackBtn" style="display:none; width:100%; background:none; border:none; color:var(--text-muted); font-size:9px; cursor:pointer; margin-top:8px;">← Back to formats</button>
           </div>
           <button id="playlistDownloadBtn" style="display:none; width:100%; background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:var(--radius-sm); padding:6px 8px; font-size:10px; cursor:pointer; margin-bottom:6px;">🎼 Download full playlist — pick quality</button>
           <div class="dl-basic-subtabs" id="dlBasicSubtabs">
