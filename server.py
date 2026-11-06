@@ -415,42 +415,86 @@ def shutdown_active_downloads() -> None:
             download["speed"] = "Stopped"
 
 
+_playlist_info_cache: dict[str, dict] = {}
+_playlist_info_cache_lock = threading.Lock()
+PLAYLIST_INFO_TTL_SECONDS = 3600
+
+
 @app.get("/playlist/info")
 async def playlist_info(
-    playlist_id: str, x_savezone_auth: str | None = Header(default=None)
+    playlist_id: str, x_savezone_auth: str | None = Header(default=None),
 ):
-    """Resolve title + count + a representative format list (from the first
-    video) so the popup can offer quality choice with estimated sizes."""
+    """Resolve title + count + a representative format list so the popup
+    can offer quality choice with estimated sizes.
+
+    ONE extraction: resolve only the first playlist entry in full
+    (non-flat, playlist_items="1") — it carries the formats — while
+    playlist_count reports the total. Falls back to a flat extraction
+    when the count is missing. Cached for an hour (extraction can take
+    many seconds on YouTube's bad days).
+    """
     require_auth(x_savezone_auth)
     playlist_id = sanitize_playlist_id(playlist_id)
+
+    with _playlist_info_cache_lock:
+        cached = _playlist_info_cache.get(playlist_id)
+        if cached and (time.time() - cached["ts"]) < PLAYLIST_INFO_TTL_SECONDS:
+            return cached["payload"]
+
+    title: str | None = None
+    count: int | None = None
+    first_info: dict | None = None
     try:
-        title, entries = extract_playlist_entries(playlist_id)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        opts = {
+            **get_ydl_common_opts(),
+            "noplaylist": False,
+            "skip_download": True,
+            "playlist_items": "1",
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:  # type: ignore[arg-type]
+            info = ydl.extract_info(
+                f"https://www.youtube.com/playlist?list={playlist_id}",
+                download=False,
+            )
+        if info and info.get("_type") == "playlist":
+            title = info.get("title")
+            count = info.get("playlist_count")
+            entries = info.get("entries") or []
+            first_info = entries[0] if entries else None
+    except Exception:
+        pass  # fall through to the flat fallback below
+
+    if not count:
+        # Rare: playlist_count missing — fall back to a flat extraction
+        # (fully resolves the entry list just for the count).
+        try:
+            flat_title, flat_entries = extract_playlist_entries(playlist_id)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        title = title or flat_title
+        count = len(flat_entries)
 
     formats_payload: dict = {}
-    first_video_id = entries[0]["video_id"] if entries else None
-    if first_video_id:
+    if first_info:
         try:
-            with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
-                first_info = ydl.extract_info(
-                    f"https://www.youtube.com/watch?v={first_video_id}",
-                    download=False,
-                )
             formats_payload = collect_and_dedupe_formats(first_info)
         except Exception:
-            # Quality estimates are best-effort; the batch can still start.
             formats_payload = {}
 
-    return {
-        "title": title,
-        "count": len(entries),
-        "first_video_id": first_video_id,
+    payload = {
+        "title": title or f"Playlist {playlist_id}",
+        "count": count or 0,
+        "first_video_id": (first_info or {}).get("id"),
         "audio_formats": formats_payload.get("audio_formats", []),
         "video_formats": formats_payload.get("video_formats", []),
     }
+    with _playlist_info_cache_lock:
+        _playlist_info_cache[playlist_id] = {
+            "payload": payload, "ts": time.time()
+        }
+    return payload
 
 
 @app.get("/reveal")

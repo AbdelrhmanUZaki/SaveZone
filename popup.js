@@ -1877,8 +1877,22 @@ ${isComplete && d.path ? `
   }
 
   async function fetchPlaylistInfo(playlistId) {
+    const TTL_MS = 60 * 60 * 1000; // playlists rarely change — 1 hour
+    // Memory cache first (instant within a popup session)…
     let info = playlistInfoCache.get(playlistId);
-    if (info && (Date.now() - info.ts) < 10 * 60 * 1000) return info;
+    if (info && (Date.now() - info.ts) < TTL_MS) return info;
+    // …then the persistent cache (instant across popup reopens)…
+    try {
+      const storageKey = `pl_info_v1_${playlistId}`;
+      const stored = await chrome.storage.local.get(storageKey);
+      const entry = stored && stored[storageKey];
+      if (entry && (Date.now() - entry.ts) < TTL_MS) {
+        info = entry.data;
+        playlistInfoCache.set(playlistId, info);
+        return info;
+      }
+    } catch (e) { /* storage is best-effort */ }
+    // …then the engine.
     try {
       const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(playlistId)}`);
       const data = await res.json();
@@ -1891,6 +1905,9 @@ ${isComplete && d.path ? `
         ts: Date.now(),
       };
       playlistInfoCache.set(playlistId, info);
+      try {
+        chrome.storage.local.set({ [`pl_info_v1_${playlistId}`]: { data: info, ts: info.ts } });
+      } catch (e) { /* best-effort */ }
       return info;
     } catch (e) {
       debugLog(e);
@@ -1917,7 +1934,9 @@ ${isComplete && d.path ? `
   function renderPlQuality() {
     const list = document.getElementById('plQualityList');
     if (!list) return;
-    if (!plInfo) { list.innerHTML = '<div style="font-size:9px; color:var(--text-muted); text-align:center; padding:8px;">Resolving qualities…</div>'; return; }
+    // Single loading indicator: the count line above says "Resolving…";
+    // keep the list itself empty until data arrives.
+    if (!plInfo) { list.innerHTML = ''; return; }
 
     const fmts = plKind === 'audio' ? plInfo.audio_formats : plInfo.video_formats;
     if (!fmts.length) {
