@@ -183,7 +183,7 @@ def get_download_final_path(
     return (SAVE_PATH / fallback_name).resolve()
 
 
-def get_ydl_common_opts() -> dict:
+def get_ydl_common_opts(pin_android: bool = False) -> dict:
     class _NullYdlLogger:
         def debug(self, _msg: str) -> None:
             return
@@ -194,7 +194,7 @@ def get_ydl_common_opts() -> dict:
         def error(self, _msg: str) -> None:
             return
 
-    return {
+    opts = {
         "ffmpeg_location": FFMPEG_PATH,
         "quiet": True,
         "no_warnings": True,
@@ -202,10 +202,16 @@ def get_ydl_common_opts() -> dict:
         "logger": _NullYdlLogger(),
         "noplaylist": True,
         "nocheckcertificate": True,
-        # YouTube caps DASH URLs at ~700KB without PO tokens; the android
-        # client still provides progressive (format 18) URLs with full access.
-        "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
     }
+    if pin_android:
+        # Only for playback: format 18 (the streaming source) comes from the
+        # android client. Downloads and format listings must NOT pin clients —
+        # YouTube's SABR experiment can strip android's DASH URLs entirely,
+        # while the default clients negotiate full access.
+        opts["extractor_args"] = {
+            "youtube": {"player_client": ["android", "web"]}
+        }
+    return opts
 
 
 @app.get("/ping")
@@ -638,7 +644,7 @@ async def start_download(
 
         def build_opts(fmt: str) -> dict:
             opts = {
-                **get_ydl_common_opts(),
+                **get_ydl_common_opts(pin_android=(fmt == "18")),
                 "format": fmt,
                 "outtmpl": str(SAVE_PATH / "%(title)s.%(ext)s"),
                 "quiet": True,
@@ -849,7 +855,7 @@ async def resume_download(
             base, _ext = os.path.splitext(download["req_filename"])
             outtmpl = f"{base}.%(ext)s"
         ydl_opts = {
-            **get_ydl_common_opts(),
+            **get_ydl_common_opts(pin_android=(fmt == "18")),
             "format": fmt,
             "outtmpl": str(SAVE_PATH / outtmpl),
             "progress_hooks": [progress_hook],
@@ -1023,7 +1029,7 @@ def resolve_stream_url(video_id: str, format_id: str | None) -> dict:
         if cached and cached["expires"] > now:
             return cached
 
-    with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
+    with yt_dlp.YoutubeDL(get_ydl_common_opts(pin_android=True)) as ydl:  # type: ignore[arg-type]
         info = ydl.extract_info(
             f"https://www.youtube.com/watch?v={video_id}", download=False
         )
@@ -1054,7 +1060,7 @@ async def get_stream(
     video_id = sanitize_video_id(video_id)
 
     try:
-        with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
+        with yt_dlp.YoutubeDL(get_ydl_common_opts(pin_android=True)) as ydl:  # type: ignore[arg-type]
             info = ydl.extract_info(
                 f"https://www.youtube.com/watch?v={video_id}", download=False
             )
