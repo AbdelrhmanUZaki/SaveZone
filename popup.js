@@ -1798,20 +1798,49 @@ ${isComplete && d.path ? `
     if (!btn) return;
     btn.style.display = currentPlaylistId ? 'block' : 'none';
     const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
-    if (label) label.textContent = audioActive ? '(audio)' : '(video)';
+    if (label) label.textContent = audioActive ? '(as audio)' : '(as video)';
   }
 
   function wirePlaylistButton() {
     const btn = document.getElementById('playlistDownloadBtn');
     if (!btn) return;
 
+    const playlistInfoCache = new Map(); // playlistId → {title, count, ts}
+
     btn.addEventListener('click', async () => {
-      if (!currentPlaylistId) return;
+      if (!currentPlaylistId || btn.disabled) return;
       const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
       const kind = audioActive ? 'audio' : 'video';
+
+      // Resolve title + count first so the confirmation isn't blind.
+      let info = playlistInfoCache.get(currentPlaylistId);
+      if (!info || (Date.now() - info.ts) > 10 * 60 * 1000) {
+        btn.disabled = true;
+        const original = btn.innerHTML;
+        btn.innerHTML = '⏳ Resolving playlist…';
+        try {
+          const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(currentPlaylistId)}`);
+          const data = await res.json();
+          if (res.ok && typeof data.count === 'number') {
+            info = { title: data.title, count: data.count, ts: Date.now() };
+            playlistInfoCache.set(currentPlaylistId, info);
+          } else {
+            showToast('Playlist failed: ' + (data.detail || 'unknown error'), 'error', 4500);
+            return;
+          }
+        } catch (e) {
+          debugLog(e);
+          showToast('Could not reach the engine. Is it running?', 'error', 4500);
+          return;
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = original;
+        }
+      }
+
       const ok = await showConfirmDialog(
-        'Download the full playlist?\n\nVideos download in order into a folder named after the playlist.\nYou can close this popup — the engine keeps going.',
-        'Start', 'Cancel'
+        `Download "${info.title}"?\n\n${info.count} videos as ${kind} → new folder named after the playlist.\nYou can close this popup — the engine keeps going.`,
+        `Download ${info.count}`, 'Cancel'
       );
       if (!ok) return;
 
@@ -1855,66 +1884,90 @@ ${isComplete && d.path ? `
     section.style.display = 'block';
 
     const dlById = new Map((downloads || []).map(d => [d.id, d]));
-    const TERMINAL = ['finished', 'cancelled'];
 
     list.innerHTML = batches.map(b => {
       const stats = b.stats || { done: 0, failed: 0, total: 0 };
       const safeTitle = escapeHTML(b.title || 'Playlist');
       const current = (b.entries || []).find(e => e.status === 'downloading');
       const currentDl = current?.dl_id ? dlById.get(current.dl_id) : null;
-      const percent = currentDl && !isNaN(currentDl.percent) ? currentDl.percent : null;
-      const failedStr = stats.failed > 0 ? ` · <span style="color:var(--accent-danger)">${stats.failed} ✗</span>` : '';
-      const chipColor = b.state === 'running' ? 'var(--accent-success)'
-        : (b.state === 'paused' ? '#ffa500' : 'var(--text-muted)');
+      const currentPct = currentDl && !isNaN(currentDl.percent) ? currentDl.percent : 0;
+      const isRunning = b.state === 'running';
+      const isPaused = b.state === 'paused';
+      const isTerminal = b.state === 'finished' || b.state === 'cancelled';
 
-      const currentLine = current
-        ? `<div class="active-download-name" dir="auto" title="${escapeHTML(current.title)}" style="font-size:9px; color:var(--text-muted); margin:2px 0;">${escapeHTML(current.title)}</div>
-           ${percent !== null ? `
-           <div class="active-download-progress">
-             <div class="active-download-bar"><div class="active-download-fill" style="width:${percent}%"></div></div>
-             <span class="active-download-percent">${percent}%</span>
-           </div>` : ''}`
+      // Overall progress: finished videos + the fraction of the current one.
+      const overall = stats.total > 0
+        ? Math.min(100, ((stats.done + (isRunning ? currentPct / 100 : 0)) / stats.total) * 100)
+        : 0;
+
+      const failed = (b.entries || []).filter(e => e.status === 'error');
+      const failedStr = failed.length
+        ? ` · <span style="color:var(--accent-danger)" title="${escapeHTML(failed.map(f => f.title).join('\n'))}">${failed.length} failed</span>`
         : '';
 
+      const currentLine = (current && !isTerminal)
+        ? `<div class="active-download-name" dir="auto" title="${escapeHTML(current.title)}" style="font-size:9px; color:var(--text-muted); margin:3px 0 1px;">▼ ${escapeHTML(current.title)}</div>
+           <div class="active-download-progress" style="margin:0;">
+             <div class="active-download-bar"><div class="active-download-fill" style="width:${currentPct}%"></div></div>
+             <span class="active-download-percent" style="font-size:9px;">${currentPct}%${currentDl?.speed ? ' · ' + escapeHTML(currentDl.speed) : ''}</span>
+           </div>`
+        : '';
+
+      const stateChip = isRunning ? '● downloading' : isPaused ? '⏸ paused' : b.state === 'finished' ? '✓ completed' : '✕ cancelled';
+      const chipColor = isRunning ? 'var(--accent-success)' : isPaused ? '#ffa500' : b.state === 'finished' ? 'var(--accent-success)' : 'var(--text-muted)';
+
       let buttons = '';
-      if (b.state === 'running') {
-        buttons = `<button class="dl-pause-btn" data-batch-pause="${b.id}">⏸</button>
-                   <button class="dl-cancel-btn" data-batch-cancel="${b.id}">✕</button>`;
-      } else if (b.state === 'paused') {
-        buttons = `<button class="dl-resume-btn" data-batch-resume="${b.id}">▶</button>
-                   <button class="dl-cancel-btn" data-batch-cancel="${b.id}">✕</button>`;
+      if (isRunning) {
+        buttons = `<button class="dl-pause-btn" data-batch-pause="${b.id}" title="Pause after current video">⏸</button>
+                   <button class="dl-cancel-btn" data-batch-cancel="${b.id}" title="Cancel batch">✕</button>`;
+      } else if (isPaused) {
+        buttons = `<button class="dl-resume-btn" data-batch-resume="${b.id}" title="Resume">▶</button>
+                   <button class="dl-cancel-btn" data-batch-cancel="${b.id}" title="Cancel batch">✕</button>`;
+      } else if (b.dir) {
+        buttons = `<button class="reveal-btn" data-batch-reveal="${encodeURIComponent(b.dir)}" style="background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:3px; padding:2px 5px; cursor:pointer; font-size:8px;" title="Open folder">📂</button>`;
       }
 
       return `
         <div class="active-download-item">
-          <div class="active-download-name" dir="auto" title="${safeTitle}">${safeTitle}
-            <span style="color:${chipColor}; font-size:9px;"> · ${b.state}</span>
+          <div class="active-download-name" dir="auto" title="${safeTitle}">
+            ${safeTitle} <span style="color:${chipColor}; font-size:9px;">· ${stateChip}</span>
           </div>
-          <div style="font-size:9px; color:var(--text-secondary);">${stats.done}/${stats.total} ✓${failedStr}</div>
+          <div class="active-download-progress">
+            <div class="active-download-bar"><div class="active-download-fill" style="width:${overall.toFixed(1)}%; ${isPaused ? 'background:#ffa500;' : ''}"></div></div>
+            <span class="active-download-percent">${stats.done}/${stats.total}${failedStr}</span>
+          </div>
           ${currentLine}
           <div style="display:flex; gap:6px; justify-content:flex-end; margin-top:4px;">${buttons}</div>
         </div>`;
     }).join('');
 
+    const refresh = () => startDownloadsPolling({ immediate: true });
+
     list.querySelectorAll('[data-batch-cancel]').forEach(el =>
-      el.addEventListener('click', () => {
+      el.addEventListener('click', async () => {
+        // Cancelling a whole batch deserves a confirmation.
+        const ok = await showConfirmDialog('Cancel this playlist batch?\nThe current video stops and the rest are skipped.', 'Cancel batch', 'Keep going');
+        if (!ok) return;
         apiFetch(`/playlist/batches/${el.dataset.batchCancel}/cancel`, { method: 'POST' })
-          .then(() => startDownloadsPolling({ immediate: true }))
-          .catch(() => {});
+          .then(refresh).catch(() => {});
       })
     );
     list.querySelectorAll('[data-batch-pause]').forEach(el =>
       el.addEventListener('click', () => {
         apiFetch(`/playlist/batches/${el.dataset.batchPause}/pause`, { method: 'POST' })
-          .then(() => startDownloadsPolling({ immediate: true }))
-          .catch(() => {});
+          .then(refresh).catch(() => {});
+        showToast('Pausing after the current video…', '', 2500);
       })
     );
     list.querySelectorAll('[data-batch-resume]').forEach(el =>
       el.addEventListener('click', () => {
         apiFetch(`/playlist/batches/${el.dataset.batchResume}/resume`, { method: 'POST' })
-          .then(() => startDownloadsPolling({ immediate: true }))
-          .catch(() => {});
+          .then(refresh).catch(() => {});
+      })
+    );
+    list.querySelectorAll('[data-batch-reveal]').forEach(el =>
+      el.addEventListener('click', () => {
+        apiFetch(`/reveal?path=${el.dataset.batchReveal}`).catch(() => {});
       })
     );
   }

@@ -408,6 +408,22 @@ def shutdown_active_downloads() -> None:
             download["speed"] = "Stopped"
 
 
+@app.get("/playlist/info")
+async def playlist_info(
+    playlist_id: str, x_savezone_auth: str | None = Header(default=None)
+):
+    """Resolve a playlist's title + entry count without starting a batch."""
+    require_auth(x_savezone_auth)
+    playlist_id = sanitize_playlist_id(playlist_id)
+    try:
+        title, entries = extract_playlist_entries(playlist_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"title": title, "count": len(entries)}
+
+
 @app.get("/reveal")
 async def reveal_file(path: str, x_savezone_auth: str | None = Header(default=None)):
     require_auth(x_savezone_auth)
@@ -415,12 +431,17 @@ async def reveal_file(path: str, x_savezone_auth: str | None = Header(default=No
     target_path = ensure_within_save_path(path)
     if not target_path.exists():
         raise HTTPException(status_code=404, detail="File not found")
-    if not is_tracked_completed_path(target_path):
+
+    # Batch folders are revealable even though they aren't tracked files.
+    with _batches_lock:
+        is_batch_dir = any(b["dir"] == str(target_path) for b in PLAYLIST_BATCHES.values())
+    if not is_batch_dir and not is_tracked_completed_path(target_path):
         raise HTTPException(
             status_code=403, detail="Path is not a tracked completed download"
         )
 
-    folder = target_path.parent
+    # Reveal batch folders themselves; files reveal their parent folder.
+    folder = target_path if target_path.is_dir() else target_path.parent
     if os.name == "nt":
         os.startfile(folder)  # type: ignore[attr-defined]
     elif sys.platform == "darwin":
@@ -1050,7 +1071,7 @@ async def playlist_batches(x_savezone_auth: str | None = Header(default=None)):
                 k: v[k]
                 for k in (
                     "id", "playlist_id", "title", "kind", "state", "stats",
-                    "created_at", "completed_at",
+                    "dir", "created_at", "completed_at",
                 )
             }
             | {"entries": [dict(e) for e in v["entries"]]}
