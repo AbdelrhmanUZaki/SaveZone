@@ -2071,11 +2071,6 @@ ${isComplete && d.path ? `
           .then(refresh).catch(() => {});
       })
     );
-    list.querySelectorAll('[data-batch-reveal]').forEach(el =>
-      el.addEventListener('click', () => {
-        apiFetch(`/reveal?path=${el.dataset.batchReveal}`).catch(() => {});
-      })
-    );
   }
 
   let advSortColumn = 'quality';
