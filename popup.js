@@ -1201,13 +1201,18 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       debugLog('[Download] Fetching formats for:', videoId);
 
-      const cacheKey = `yt_formats_v5_${videoId}`;
+      // Versioned + TTL'd cache: a stale-forever cache once kept showing
+      // formats data captured during a broken-engine session.
+      const FORMATS_CACHE_VERSION = 'v6';
+      const FORMATS_CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
+      const cacheKey = `yt_formats_${FORMATS_CACHE_VERSION}_${videoId}`;
       const cached = await chrome.storage.local.get(cacheKey);
       let data;
 
-      if (cached && cached[cacheKey]) {
+      const cachedEntry = cached && cached[cacheKey];
+      if (cachedEntry && (Date.now() - cachedEntry.ts) < FORMATS_CACHE_TTL_MS) {
         debugLog('[Download] Using cached formats');
-        data = cached[cacheKey];
+        data = cachedEntry.data;
       } else {
         const res = await apiFetch(`/formats/${videoId}`);
         debugLog('[Download] Response status:', res.status);
@@ -1219,8 +1224,16 @@ document.addEventListener('DOMContentLoaded', () => {
         data = await res.json();
         debugLog('[Download] Got formats:', data);
 
-        // Optional: limit cache size by clearing old keys if there are many, but storing one is fine.
-        await chrome.storage.local.set({ [cacheKey]: data });
+        await chrome.storage.local.set({ [cacheKey]: { data, ts: Date.now() } });
+
+        // Drop old-version cache entries (and other videos' stale data).
+        try {
+          const all = await chrome.storage.local.get(null);
+          const staleKeys = Object.keys(all).filter(
+            (k) => k.startsWith('yt_formats_') && !k.startsWith(`yt_formats_${FORMATS_CACHE_VERSION}_`)
+          );
+          if (staleKeys.length) await chrome.storage.local.remove(staleKeys);
+        } catch (e) { /* storage cleanup is best-effort */ }
       }
 
       downloadLoading.style.display = 'none';
