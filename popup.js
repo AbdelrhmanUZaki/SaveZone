@@ -1279,13 +1279,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const targetContainer = container || document.getElementById('downloadFormats');
 
-    // Sort formats: prioritize MP4/M4A, then resolution, then codec
+    // Sort formats: prioritize MP4/M4A, then resolution, then known size, then codec
     const sortedFormats = [...formats].sort((a, b) => {
       const parseRes = (f) => {
         const match = (f.quality_label || '').match(/(\d+)/);
         return match ? parseInt(match[1]) : 0;
       };
       const codecRank = { 'av01': 4, 'vp9': 3, 'vp09': 3, 'avc1': 2, 'h264': 1 };
+      // vcodec is a full string like "av01.0.12M.08" — match by prefix, not equality
+      const codecOf = (f) => {
+        const v = (f.vcodec || '').toLowerCase();
+        for (const key in codecRank) {
+          if (v.includes(key)) return codecRank[key];
+        }
+        return 0;
+      };
 
       const aRes = parseRes(a);
       const bRes = parseRes(b);
@@ -1300,10 +1308,15 @@ document.addEventListener('DOMContentLoaded', () => {
       // Same resolution → prefer MP4/M4A
       if (aIsPreferred !== bIsPreferred) return aIsPreferred ? -1 : 1;
 
+      // Same resolution & container → prefer formats with a known filesize
+      // (newer DASH itag families often report None and would otherwise win
+      // the per-resolution dedupe, showing audio-only merged sizes)
+      const aHasSize = a.filesize ? 1 : 0;
+      const bHasSize = b.filesize ? 1 : 0;
+      if (aHasSize !== bHasSize) return bHasSize - aHasSize;
+
       // Same resolution & container → prefer better codec
-      const aCodec = codecRank[a.vcodec?.toLowerCase()] || 0;
-      const bCodec = codecRank[b.vcodec?.toLowerCase()] || 0;
-      return bCodec - aCodec;
+      return codecOf(b) - codecOf(a);
     });
 
     // Deduplicate: keep only first (best) format per resolution
