@@ -1961,8 +1961,9 @@ ${isComplete && d.path ? `
             <div style="font-size:10px; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHTML(f.quality_label || f.format_id)} <span style="color:var(--text-muted);">· ${escapeHTML(f.ext || '')}</span></div>
             <div style="font-size:8px; color:var(--text-muted); white-space:nowrap;">${perStr}${totalStr}</div>
           </div>
-          <button class="dl-btn-basic" data-pl-dl="${f.format_id}" title="Download playlist in this quality" style="flex-shrink:0;">
+          <button class="dl-btn-basic" data-pl-dl="${f.format_id}" title="Download all ${plInfo.count} videos in this quality" style="flex-shrink:0; display:flex; align-items:center; gap:3px; padding:4px 7px;">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span style="font-size:9px; font-weight:600;">${plInfo.count}</span>
           </button>
         </div>`;
     }).join('');
