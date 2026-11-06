@@ -361,6 +361,50 @@
     return fetch(`${API_BASE}${path}`, { ...options, headers });
   }
 
+  // Fetch engine JSON through the background service worker. Page-context
+  // fetches to http://127.0.0.1 can be blocked by Brave's local-network /
+  // mixed-content policies ("Unsafe attempt to load URL"); the extension
+  // context (with host_permissions) is exempt.
+  function engineFetchViaBackground(path, timeoutMs = 61000) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const err = new Error('Engine fetch timed out');
+        err.name = 'AbortError';
+        reject(err);
+      }, timeoutMs);
+
+      try {
+        chrome.runtime.sendMessage({ type: 'ENGINE_FETCH', path }, (response) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (chrome.runtime.lastError || !response) {
+            reject(new TypeError((chrome.runtime.lastError && chrome.runtime.lastError.message) || 'Engine fetch failed'));
+            return;
+          }
+          resolve({
+            ok: response.ok,
+            status: response.status,
+            headers: {
+              get: (h) => (String(h).toLowerCase() === 'content-type' ? response.contentType : null)
+            },
+            text: async () => response.body || '',
+            json: async () => JSON.parse(response.body || 'null')
+          });
+        });
+      } catch (e) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(e);
+        }
+      }
+    });
+  }
+
   function clearPendingNavigationRetry() {
     if (pendingNavigationRetry) {
       clearTimeout(pendingNavigationRetry);
@@ -2033,9 +2077,7 @@
       if (formatId) fetchUrl += `?format_id=${formatId}`;
 
       debugLog('[SaveZone] Fetching stream URL for:', videoId);
-      const response = await apiFetch(fetchUrl, {
-        signal: activeController.signal
-      });
+      const response = await engineFetchViaBackground(fetchUrl);
       clearTimeout(timeout);
 
       if (!response.ok) {

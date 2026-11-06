@@ -548,6 +548,35 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  else if (message.type === 'ENGINE_FETCH') {
+    // Relay engine requests for content scripts. Page-context fetches to
+    // http://127.0.0.1 can be blocked by Brave's local-network/mixed-content
+    // policies ("Unsafe attempt to load URL"); the extension context with
+    // host_permissions is exempt.
+    apiFetch(message.path)
+      .then(async (r) => {
+        const body = await r.text();
+        sendResponse({
+          ok: r.ok,
+          status: r.status,
+          contentType: r.headers.get('content-type') || '',
+          body
+        });
+      })
+      .catch((e) => {
+        sendResponse({
+          ok: false,
+          status: 0,
+          contentType: '',
+          body: '',
+          error: String((e && e.message) || e),
+          engineOffline: isEngineUnreachableError(e)
+        });
+      });
+
+    return true;
+  }
+
   // Unhandled message types: return false so the sender's promise resolves
   // immediately instead of hanging until "message port closed".
   return false;
