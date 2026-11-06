@@ -1989,11 +1989,19 @@ ${isComplete && d.path ? `
 
       let buttons = '';
       if (isRunning) {
-        buttons = `<button class="dl-pause-btn" data-batch-pause="${b.id}" title="Pause after current video">⏸</button>
-                   <button class="dl-cancel-btn" data-batch-cancel="${b.id}" title="Cancel batch">✕</button>`;
+        buttons = `<button class="dl-ctrl-btn dl-pause-btn" data-batch-pause="${b.id}" title="Pause after current video">
+                     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linecap="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+                   </button>
+                   <button class="dl-ctrl-btn dl-cancel-btn" data-batch-cancel="${b.id}" title="Cancel batch">
+                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                   </button>`;
       } else if (isPaused) {
-        buttons = `<button class="dl-resume-btn" data-batch-resume="${b.id}" title="Resume">▶</button>
-                   <button class="dl-cancel-btn" data-batch-cancel="${b.id}" title="Cancel batch">✕</button>`;
+        buttons = `<button class="dl-ctrl-btn dl-resume-btn" data-batch-resume="${b.id}" title="Resume">
+                     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                   </button>
+                   <button class="dl-ctrl-btn dl-cancel-btn" data-batch-cancel="${b.id}" title="Cancel batch">
+                     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                   </button>`;
       } else if (b.dir) {
         buttons = `<button class="reveal-btn" data-batch-reveal="${encodeURIComponent(b.dir)}" style="background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:3px; padding:2px 5px; cursor:pointer; font-size:8px;" title="Open folder">📂</button>`;
       }
