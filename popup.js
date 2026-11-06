@@ -1206,7 +1206,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (!videoId) {
       downloadLoading.style.display = 'none';
-      downloadError.textContent = 'No video detected.';
+      if (currentPlaylistId) {
+        // Official playlist page (youtube.com/playlist?list=...): no single
+        // video to pick formats for, but the batch download still applies.
+        downloadError.textContent = 'Playlist page — use "Download full playlist" below (audio/video follows the sub-tab). Open a video for per-format options.';
+      } else {
+        downloadError.textContent = 'No video detected.';
+      }
       downloadError.style.display = 'block';
       return;
     }
