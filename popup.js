@@ -1094,12 +1094,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const status = await updateActiveDownloads();
         if (status?.hasActiveDownloads) {
           startDownloadsPolling({ immediate: false });
-        } else {
-          stopDownloadsPolling();
         }
-      } else {
-        stopDownloadsPolling();
       }
+      // Closing the panel no longer stops polling — live cards outside the
+      // panel keep updating, and polling self-stops once everything is idle.
     });
     
 
@@ -1108,7 +1106,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (closeDownloadBtn && downloadPanel) {
     closeDownloadBtn.addEventListener('click', () => {
       downloadPanel.style.display = 'none';
-      stopDownloadsPolling();
+      // Keep polling: live download/batch cards outside the panel stay fresh.
       document.body.classList.remove('expanded');
       dlCurrentTab = 'basic';
       dlTabBasic?.classList.add('active');
@@ -1620,10 +1618,9 @@ document.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('unload', () => stopDownloadsPolling());
 
   async function updateActiveDownloads() {
-    if (!isDownloadPanelOpen()) {
-      stopDownloadsPolling();
-      return;
-    }
+    // No panel-open gate: live downloads and playlist batches should be
+    // visible whenever the popup is open. Sections hide themselves when
+    // empty; polling self-stops once everything is idle.
 
     try {
       const response = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_DOWNLOADS' });
@@ -1930,6 +1927,19 @@ ${isComplete && d.path ? `
     }
   }
   wirePlaylistButton();
+
+  // Show live downloads/batches immediately on popup open — not only
+  // after the user opens the download panel.
+  (async () => {
+    try {
+      const status = await updateActiveDownloads();
+      if (status?.hasActiveDownloads) {
+        startDownloadsPolling({ immediate: false });
+      }
+    } catch (e) {
+      // Engine may be offline; the sections stay hidden.
+    }
+  })();
 
   function updatePlaylistBatches(batches, downloads) {
     window._lastBatches = batches;
