@@ -15,6 +15,8 @@ let isMuted = false;
 let previousVolume = 100;
 let isRestricted = false;
 let currentPlaylistId = null;
+let playlistPageMode = false;
+const playlistInfoCache = new Map(); // playlistId → {title, count, ts}
 const API_BASE = 'http://127.0.0.1:18743';
 const API_AUTH_TOKEN = 'savezone-local-2026';
 const QUICK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '2', '3'];
@@ -1210,17 +1212,22 @@ document.addEventListener('DOMContentLoaded', () => {
         if (listParam && listParam !== 'WL') currentPlaylistId = listParam;
       }
     } catch (e) { }
+
+    // Official playlist page: a dedicated hero UI instead of the per-video
+    // format lists (there is no single video to pick formats for).
+    playlistPageMode = !videoId && !!currentPlaylistId;
+    if (playlistPageMode) {
+      downloadLoading.style.display = 'none';
+      downloadError.style.display = 'none';
+      setupPlaylistPageUI();
+      return;
+    }
+    restoreFormatPageUI();
     updatePlaylistButton();
 
     if (!videoId) {
       downloadLoading.style.display = 'none';
-      if (currentPlaylistId) {
-        // Official playlist page (youtube.com/playlist?list=...): no single
-        // video to pick formats for, but the batch download still applies.
-        downloadError.textContent = 'Playlist page — use "Download full playlist" below (audio/video follows the sub-tab). Open a video for per-format options.';
-      } else {
-        downloadError.textContent = 'No video detected.';
-      }
+      downloadError.textContent = 'No video detected.';
       downloadError.style.display = 'block';
       return;
     }
@@ -1796,72 +1803,126 @@ ${isComplete && d.path ? `
     const btn = document.getElementById('playlistDownloadBtn');
     const label = document.getElementById('playlistKindLabel');
     if (!btn) return;
-    btn.style.display = currentPlaylistId ? 'block' : 'none';
+    // On playlist pages the hero card owns the UI; the compact button is
+    // for watch pages that happen to sit inside a playlist.
+    btn.style.display = (!playlistPageMode && currentPlaylistId) ? 'block' : 'none';
     const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
     if (label) label.textContent = audioActive ? '(as audio)' : '(as video)';
   }
 
-  function wirePlaylistButton() {
-    const btn = document.getElementById('playlistDownloadBtn');
-    if (!btn) return;
+  function setupPlaylistPageUI() {
+    // Hide per-video format UI — meaningless without a single video.
+    for (const id of ['dlBasicSubtabs', 'dlBasicVideoFormats', 'dlBasicAudioFormats']) {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    }
+    const tabsRow = document.querySelector('.download-tabs');
+    if (tabsRow) tabsRow.style.display = 'none';
+    const compact = document.getElementById('playlistDownloadBtn');
+    if (compact) compact.style.display = 'none';
 
-    const playlistInfoCache = new Map(); // playlistId → {title, count, ts}
+    const hero = document.getElementById('playlistHero');
+    const titleEl = document.getElementById('playlistHeroTitle');
+    const countEl = document.getElementById('playlistHeroCount');
+    if (!hero || !titleEl || !countEl) return;
+    hero.style.display = 'block';
+    titleEl.textContent = 'Playlist';
+    countEl.textContent = 'Resolving…';
 
-    btn.addEventListener('click', async () => {
-      if (!currentPlaylistId || btn.disabled) return;
-      const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
-      const kind = audioActive ? 'audio' : 'video';
-
-      // Resolve title + count first so the confirmation isn't blind.
+    if (!currentPlaylistId) return;
+    (async () => {
       let info = playlistInfoCache.get(currentPlaylistId);
       if (!info || (Date.now() - info.ts) > 10 * 60 * 1000) {
-        btn.disabled = true;
-        const original = btn.innerHTML;
-        btn.innerHTML = '⏳ Resolving playlist…';
         try {
           const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(currentPlaylistId)}`);
           const data = await res.json();
-          if (res.ok && typeof data.count === 'number') {
-            info = { title: data.title, count: data.count, ts: Date.now() };
-            playlistInfoCache.set(currentPlaylistId, info);
-          } else {
-            showToast('Playlist failed: ' + (data.detail || 'unknown error'), 'error', 4500);
+          if (!res.ok || typeof data.count !== 'number') {
+            countEl.textContent = data.detail || 'Could not resolve playlist';
             return;
           }
+          info = { title: data.title, count: data.count, ts: Date.now() };
+          playlistInfoCache.set(currentPlaylistId, info);
         } catch (e) {
           debugLog(e);
-          showToast('Could not reach the engine. Is it running?', 'error', 4500);
+          countEl.textContent = 'Engine unreachable — is it running?';
           return;
-        } finally {
-          btn.disabled = false;
-          btn.innerHTML = original;
         }
       }
+      titleEl.textContent = info.title;
+      countEl.textContent = `${info.count} videos`;
+    })();
+  }
 
-      const ok = await showConfirmDialog(
-        `Download "${info.title}"?\n\n${info.count} videos as ${kind} → new folder named after the playlist.\nYou can close this popup — the engine keeps going.`,
-        `Download ${info.count}`, 'Cancel'
-      );
-      if (!ok) return;
+  function restoreFormatPageUI() {
+    for (const id of ['dlBasicSubtabs', 'dlBasicVideoFormats']) {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'flex';
+    }
+    const audioList = document.getElementById('dlBasicAudioFormats');
+    if (audioList) audioList.style.display = 'none'; // sub-tab controls it
+    const tabsRow = document.querySelector('.download-tabs');
+    if (tabsRow) tabsRow.style.display = 'flex';
+    const hero = document.getElementById('playlistHero');
+    if (hero) hero.style.display = 'none';
+  }
 
+  async function startPlaylistBatch(kind) {
+    if (!currentPlaylistId) return;
+
+    // Resolve title + count first so the confirmation isn't blind.
+    let info = playlistInfoCache.get(currentPlaylistId);
+    if (!info || (Date.now() - info.ts) > 10 * 60 * 1000) {
       try {
-        const res = await apiFetch('/playlist/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ playlist_id: currentPlaylistId, kind })
-        });
+        const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(currentPlaylistId)}`);
         const data = await res.json();
-        if (res.ok && data.batch_id) {
-          showToast(`Playlist started — ${data.total} videos`);
-          startDownloadsPolling({ immediate: true, optimisticActive: true });
-        } else {
+        if (!res.ok || typeof data.count !== 'number') {
           showToast('Playlist failed: ' + (data.detail || 'unknown error'), 'error', 4500);
+          return;
         }
+        info = { title: data.title, count: data.count, ts: Date.now() };
+        playlistInfoCache.set(currentPlaylistId, info);
       } catch (e) {
         debugLog(e);
         showToast('Could not reach the engine. Is it running?', 'error', 4500);
+        return;
       }
+    }
+
+    const ok = await showConfirmDialog(
+      `Download "${info.title}"?\n\n${info.count} videos as ${kind} → new folder named after the playlist.\nYou can close this popup — the engine keeps going.`,
+      `Download ${info.count}`, 'Cancel'
+    );
+    if (!ok) return;
+
+    try {
+      const res = await apiFetch('/playlist/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playlist_id: currentPlaylistId, kind })
+      });
+      const data = await res.json();
+      if (res.ok && data.batch_id) {
+        showToast(`Playlist started — ${data.total} videos`);
+        startDownloadsPolling({ immediate: true, optimisticActive: true });
+      } else {
+        showToast('Playlist failed: ' + (data.detail || 'unknown error'), 'error', 4500);
+      }
+    } catch (e) {
+      debugLog(e);
+      showToast('Could not reach the engine. Is it running?', 'error', 4500);
+    }
+  }
+
+  function wirePlaylistButton() {
+    // Watch pages: compact button, kind follows the active sub-tab.
+    document.getElementById('playlistDownloadBtn')?.addEventListener('click', () => {
+      const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
+      startPlaylistBatch(audioActive ? 'audio' : 'video');
     });
+
+    // Playlist pages: explicit choice buttons on the hero card.
+    document.getElementById('playlistHeroAudio')?.addEventListener('click', () => startPlaylistBatch('audio'));
+    document.getElementById('playlistHeroVideo')?.addEventListener('click', () => startPlaylistBatch('video'));
 
     // Keep the (audio)/(video) label in sync with the active sub-tab.
     for (const tabId of ['dlBasicTabVideo', 'dlBasicTabAudio']) {

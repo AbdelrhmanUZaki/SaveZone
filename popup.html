@@ -124,8 +124,17 @@
         </div>
         <div class="download-error" id="downloadError" style="display: none;"></div>
         <div id="dlBasicContent">
-          <button id="playlistDownloadBtn" style="display:none; width:100%; background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:var(--radius-sm); padding:6px 8px; font-size:10px; cursor:pointer; margin-bottom:6px;">⬇️ Download full playlist <span id="playlistKindLabel" style="color:var(--text-muted)">(audio)</span></button>
-          <div class="dl-basic-subtabs">
+          <div id="playlistHero" style="display:none; text-align:center; padding:14px 10px; border:1px solid var(--border-subtle); border-radius:var(--radius-md); background:var(--bg-elevated); margin-bottom:8px;">
+            <div style="font-size:24px; margin-bottom:6px;">🎼</div>
+            <div id="playlistHeroTitle" dir="auto" style="font-size:11px; font-weight:600; color:var(--text-primary); margin-bottom:3px;">Playlist</div>
+            <div id="playlistHeroCount" style="font-size:9px; color:var(--text-muted); margin-bottom:12px;">Resolving…</div>
+            <div style="display:flex; gap:8px;">
+              <button id="playlistHeroAudio" style="flex:1; background:var(--accent-primary); border:1px solid var(--accent-primary); color:#fff; border-radius:var(--radius-sm); padding:7px 8px; font-size:10px; cursor:pointer;">🎵 Download Audio</button>
+              <button id="playlistHeroVideo" style="flex:1; background:var(--bg-primary); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:var(--radius-sm); padding:7px 8px; font-size:10px; cursor:pointer;">🎬 Download Video</button>
+            </div>
+          </div>
+          <button id="playlistDownloadBtn" style="display:none; width:100%; background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:var(--radius-sm); padding:6px 8px; font-size:10px; cursor:pointer; margin-bottom:6px;">⬇️ Download full playlist <span id="playlistKindLabel" style="color:var(--text-muted)">(as audio)</span></button>
+          <div class="dl-basic-subtabs" id="dlBasicSubtabs">
             <button class="dl-basic-subtab active" id="dlBasicTabVideo">📹 Video</button>
             <button class="dl-basic-subtab" id="dlBasicTabAudio">🎵 Audio</button>
           </div>
