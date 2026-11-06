@@ -440,7 +440,15 @@ document.addEventListener('DOMContentLoaded', () => {
     const activeTab = tabs[0];
     const videoId = extractVideoIdPopup(activeTab?.url);
 
-    if (!videoId) {
+    // Playlist pages (youtube.com/playlist?list=...) have no video id but
+    // still support the full-playlist download — they are not restricted.
+    let isPlaylistPage = false;
+    try {
+      const u = new URL(activeTab?.url || 'about:blank');
+      isPlaylistPage = !videoId && !!u.searchParams.get('list');
+    } catch (e) { }
+
+    if (!videoId && !isPlaylistPage) {
       isRestricted = true;
       const warning = document.getElementById('pageWarning');
       if (warning) warning.style.display = 'flex';
