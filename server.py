@@ -236,6 +236,119 @@ async def ping():
     return {"status": "ok", "mode": os.getenv("ENGINE_MODE", "manual")}
 
 
+def collect_and_dedupe_formats(info: dict) -> dict:
+    """Build the deduplicated audio/video format lists from extracted info.
+
+    Shared by /formats and /playlist/info (which uses the playlist's first
+    video as a representative sample for quality choice).
+    """
+    all_formats: list = info.get("formats") or []
+    audio_formats: list = []
+    video_formats: list = []
+
+    video_codec_pref = ["av01", "vp9", "vp09", "avc1", "h264"]
+    audio_codec_pref = ["opus", "vorbis", "mp4a", "aac"]
+
+    def video_codec_rank(vcodec: str) -> int:
+        v = (vcodec or "").lower()
+        for i, pref in enumerate(video_codec_pref):
+            if pref in v:
+                return i
+        return 99
+
+    def audio_codec_rank(acodec: str) -> int:
+        a = (acodec or "").lower()
+        for i, pref in enumerate(audio_codec_pref):
+            if pref in a:
+                return i
+        return 99
+
+    for fmt in all_formats:
+        vcodec = fmt.get("vcodec")
+        acodec = fmt.get("acodec")
+        filesize = fmt.get("filesize") or fmt.get("filesize_approx")
+        height = fmt.get("height")
+        width = fmt.get("width")
+        format_id = fmt.get("format_id")
+        ext = fmt.get("ext")
+        fps = round(fmt.get("fps") or 0)
+
+        if (vcodec == "none" or not vcodec) and (acodec != "none" and acodec):
+            audio_formats.append(
+                {
+                    "format_id": format_id,
+                    "ext": ext or "unknown",
+                    "abr": round(fmt.get("abr", 0) or 0),
+                    "filesize": filesize,
+                    "acodec": acodec,
+                    "codec_rank": audio_codec_rank(acodec),
+                    "quality_label": f"{round(fmt.get('abr', 0) or 0)} kbps",
+                }
+            )
+        elif (vcodec != "none" and vcodec) and height:
+            video_formats.append(
+                {
+                    "format_id": format_id,
+                    "ext": ext or "mp4",
+                    "resolution": f"{height}p",
+                    "height": height,
+                    "width": width,
+                    "filesize": filesize,
+                    "fps": fps,
+                    "vcodec": vcodec,
+                    "codec_rank": video_codec_rank(vcodec),
+                    "has_audio": bool(acodec and acodec != "none"),
+                    "quality_label": f"{height}p" + (f" {fps}fps" if fps else ""),
+                }
+            )
+
+    audio_formats = sorted(
+        audio_formats, key=lambda item: item["abr"], reverse=True
+    )
+    video_formats = sorted(
+        video_formats,
+        key=lambda item: (item["height"], item["fps"] or 0),
+        reverse=True,
+    )
+
+    def dedupe_audio(formats: list[dict]) -> list[dict]:
+        seen: dict[int, dict] = {}
+        for fmt in formats:
+            bucket = round(fmt["abr"] / 32) * 32
+            if (
+                bucket not in seen
+                or fmt["codec_rank"] < seen[bucket]["codec_rank"]
+            ):
+                seen[bucket] = fmt
+        return sorted(seen.values(), key=lambda item: item["abr"], reverse=True)
+
+    def dedupe_video(formats: list[dict]) -> list[dict]:
+        seen: dict[int, dict] = {}
+        for fmt in formats:
+            height = fmt["height"]
+            if height not in seen:
+                seen[height] = fmt
+            else:
+                existing = seen[height]
+                if fmt["codec_rank"] < existing["codec_rank"]:
+                    seen[height] = fmt
+                elif fmt["codec_rank"] == existing["codec_rank"] and (
+                    fmt["fps"] or 0
+                ) > (existing["fps"] or 0):
+                    seen[height] = fmt
+        return sorted(
+            seen.values(), key=lambda item: item["height"], reverse=True
+        )
+
+    return {
+        "title": info.get("title", "YouTube Video"),
+        "audio_formats": dedupe_audio(audio_formats),
+        "audio_formats_all": audio_formats,
+        "video_formats": dedupe_video(video_formats),
+        "video_formats_all": video_formats,
+    }
+
+
 @app.get("/formats/{video_id}")
 async def get_formats(
     video_id: str, x_savezone_auth: str | None = Header(default=None)
@@ -248,113 +361,7 @@ async def get_formats(
             info = ydl.extract_info(
                 f"https://www.youtube.com/watch?v={video_id}", download=False
             )
-
-            all_formats: list = info.get("formats") or []
-            audio_formats: list = []
-            video_formats: list = []
-
-            video_codec_pref = ["av01", "vp9", "vp09", "avc1", "h264"]
-            audio_codec_pref = ["opus", "vorbis", "mp4a", "aac"]
-
-            def video_codec_rank(vcodec: str) -> int:
-                v = (vcodec or "").lower()
-                for i, pref in enumerate(video_codec_pref):
-                    if pref in v:
-                        return i
-                return 99
-
-            def audio_codec_rank(acodec: str) -> int:
-                a = (acodec or "").lower()
-                for i, pref in enumerate(audio_codec_pref):
-                    if pref in a:
-                        return i
-                return 99
-
-            for fmt in all_formats:
-                vcodec = fmt.get("vcodec")
-                acodec = fmt.get("acodec")
-                filesize = fmt.get("filesize") or fmt.get("filesize_approx")
-                height = fmt.get("height")
-                width = fmt.get("width")
-                format_id = fmt.get("format_id")
-                ext = fmt.get("ext")
-                fps = round(fmt.get("fps") or 0)
-
-                if (vcodec == "none" or not vcodec) and (acodec != "none" and acodec):
-                    audio_formats.append(
-                        {
-                            "format_id": format_id,
-                            "ext": ext or "unknown",
-                            "abr": round(fmt.get("abr", 0) or 0),
-                            "filesize": filesize,
-                            "acodec": acodec,
-                            "codec_rank": audio_codec_rank(acodec),
-                            "quality_label": f"{round(fmt.get('abr', 0) or 0)} kbps",
-                        }
-                    )
-                elif (vcodec != "none" and vcodec) and height:
-                    video_formats.append(
-                        {
-                            "format_id": format_id,
-                            "ext": ext or "mp4",
-                            "resolution": f"{height}p",
-                            "height": height,
-                            "width": width,
-                            "filesize": filesize,
-                            "fps": fps,
-                            "vcodec": vcodec,
-                            "codec_rank": video_codec_rank(vcodec),
-                            "has_audio": bool(acodec and acodec != "none"),
-                            "quality_label": f"{height}p"
-                            + (f" {fps}fps" if fps else ""),
-                        }
-                    )
-
-            audio_formats = sorted(
-                audio_formats, key=lambda item: item["abr"], reverse=True
-            )
-            video_formats = sorted(
-                video_formats,
-                key=lambda item: (item["height"], item["fps"] or 0),
-                reverse=True,
-            )
-
-            def dedupe_audio(formats: list[dict]) -> list[dict]:
-                seen: dict[int, dict] = {}
-                for fmt in formats:
-                    bucket = round(fmt["abr"] / 32) * 32
-                    if (
-                        bucket not in seen
-                        or fmt["codec_rank"] < seen[bucket]["codec_rank"]
-                    ):
-                        seen[bucket] = fmt
-                return sorted(seen.values(), key=lambda item: item["abr"], reverse=True)
-
-            def dedupe_video(formats: list[dict]) -> list[dict]:
-                seen: dict[int, dict] = {}
-                for fmt in formats:
-                    height = fmt["height"]
-                    if height not in seen:
-                        seen[height] = fmt
-                    else:
-                        existing = seen[height]
-                        if fmt["codec_rank"] < existing["codec_rank"]:
-                            seen[height] = fmt
-                        elif fmt["codec_rank"] == existing["codec_rank"] and (
-                            fmt["fps"] or 0
-                        ) > (existing["fps"] or 0):
-                            seen[height] = fmt
-                return sorted(
-                    seen.values(), key=lambda item: item["height"], reverse=True
-                )
-
-            return {
-                "title": info.get("title", "YouTube Video"),
-                "audio_formats": dedupe_audio(audio_formats),
-                "audio_formats_all": audio_formats,
-                "video_formats": dedupe_video(video_formats),
-                "video_formats_all": video_formats,
-            }
+        return collect_and_dedupe_formats(info)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -412,7 +419,8 @@ def shutdown_active_downloads() -> None:
 async def playlist_info(
     playlist_id: str, x_savezone_auth: str | None = Header(default=None)
 ):
-    """Resolve a playlist's title + entry count without starting a batch."""
+    """Resolve title + count + a representative format list (from the first
+    video) so the popup can offer quality choice with estimated sizes."""
     require_auth(x_savezone_auth)
     playlist_id = sanitize_playlist_id(playlist_id)
     try:
@@ -421,7 +429,28 @@ async def playlist_info(
         raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    return {"title": title, "count": len(entries)}
+
+    formats_payload: dict = {}
+    first_video_id = entries[0]["video_id"] if entries else None
+    if first_video_id:
+        try:
+            with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
+                first_info = ydl.extract_info(
+                    f"https://www.youtube.com/watch?v={first_video_id}",
+                    download=False,
+                )
+            formats_payload = collect_and_dedupe_formats(first_info)
+        except Exception:
+            # Quality estimates are best-effort; the batch can still start.
+            formats_payload = {}
+
+    return {
+        "title": title,
+        "count": len(entries),
+        "first_video_id": first_video_id,
+        "audio_formats": formats_payload.get("audio_formats", []),
+        "video_formats": formats_payload.get("video_formats", []),
+    }
 
 
 @app.get("/reveal")

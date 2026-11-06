@@ -1824,17 +1824,22 @@ ${isComplete && d.path ? `
 
   function updatePlaylistButton() {
     const btn = document.getElementById('playlistDownloadBtn');
-    const label = document.getElementById('playlistKindLabel');
     if (!btn) return;
-    // On playlist pages the hero card owns the UI; the compact button is
-    // for watch pages that happen to sit inside a playlist.
+    // On playlist pages the picker owns the UI; the compact button is for
+    // watch pages that happen to sit inside a playlist (opens the picker).
     btn.style.display = (!playlistPageMode && currentPlaylistId) ? 'block' : 'none';
-    const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
-    if (label) label.textContent = audioActive ? '(as audio)' : '(as video)';
   }
 
+  let plKind = 'audio';
+  let plSelectedEntry = null;
+  let plInfo = null;
+
   function setupPlaylistPageUI() {
-    // Hide per-video format UI — meaningless without a single video.
+    showPlaylistPicker(true);
+  }
+
+  function showPlaylistPicker(onPlaylistPage) {
+    // Hide the per-video format UI — the picker replaces it.
     for (const id of ['dlBasicSubtabs', 'dlBasicVideoFormats', 'dlBasicAudioFormats']) {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
@@ -1845,35 +1850,109 @@ ${isComplete && d.path ? `
     if (compact) compact.style.display = 'none';
 
     const hero = document.getElementById('playlistHero');
+    if (!hero) return;
+    hero.style.display = 'block';
+    const back = document.getElementById('plBackBtn');
+    if (back) back.style.display = onPlaylistPage ? 'none' : 'block';
+
     const titleEl = document.getElementById('playlistHeroTitle');
     const countEl = document.getElementById('playlistHeroCount');
-    if (!hero || !titleEl || !countEl) return;
-    hero.style.display = 'block';
-    titleEl.textContent = 'Playlist';
-    countEl.textContent = 'Resolving…';
+    if (titleEl) titleEl.textContent = 'Playlist';
+    if (countEl) countEl.textContent = 'Resolving…';
+    plInfo = null;
+    setPlKind('audio');
 
     if (!currentPlaylistId) return;
     (async () => {
-      let info = playlistInfoCache.get(currentPlaylistId);
-      if (!info || (Date.now() - info.ts) > 10 * 60 * 1000) {
-        try {
-          const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(currentPlaylistId)}`);
-          const data = await res.json();
-          if (!res.ok || typeof data.count !== 'number') {
-            countEl.textContent = data.detail || 'Could not resolve playlist';
-            return;
-          }
-          info = { title: data.title, count: data.count, ts: Date.now() };
-          playlistInfoCache.set(currentPlaylistId, info);
-        } catch (e) {
-          debugLog(e);
-          countEl.textContent = 'Engine unreachable — is it running?';
-          return;
-        }
+      const info = await fetchPlaylistInfo(currentPlaylistId);
+      if (!info) {
+        if (countEl) countEl.textContent = 'Could not resolve playlist — is the engine running?';
+        return;
       }
-      titleEl.textContent = info.title;
-      countEl.textContent = `${info.count} videos`;
+      plInfo = info;
+      if (titleEl) titleEl.textContent = info.title;
+      if (countEl) countEl.textContent = `${info.count} videos`;
+      renderPlQuality();
     })();
+  }
+
+  async function fetchPlaylistInfo(playlistId) {
+    let info = playlistInfoCache.get(playlistId);
+    if (info && (Date.now() - info.ts) < 10 * 60 * 1000) return info;
+    try {
+      const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(playlistId)}`);
+      const data = await res.json();
+      if (!res.ok || typeof data.count !== 'number') return null;
+      info = {
+        title: data.title,
+        count: data.count,
+        audio_formats: data.audio_formats || [],
+        video_formats: data.video_formats || [],
+        ts: Date.now(),
+      };
+      playlistInfoCache.set(playlistId, info);
+      return info;
+    } catch (e) {
+      debugLog(e);
+      return null;
+    }
+  }
+
+  function setPlKind(kind) {
+    plKind = kind;
+    document.getElementById('plKindAudio')?.classList.toggle('active', kind === 'audio');
+    document.getElementById('plKindVideo')?.classList.toggle('active', kind === 'video');
+    renderPlQuality();
+  }
+
+  function plEstimateFor(entry) {
+    // Per-video estimate from the representative first video.
+    let per = entry.filesize || 0;
+    if (plKind === 'video' && entry && !entry.has_audio) {
+      per += (plInfo?.audio_formats?.[0]?.filesize) || 0;
+    }
+    return per;
+  }
+
+  function renderPlQuality() {
+    const list = document.getElementById('plQualityList');
+    if (!list) return;
+    if (!plInfo) { list.innerHTML = '<div style="font-size:9px; color:var(--text-muted); text-align:center; padding:8px;">Resolving qualities…</div>'; return; }
+
+    const fmts = plKind === 'audio' ? plInfo.audio_formats : plInfo.video_formats;
+    if (!fmts.length) {
+      list.innerHTML = '<div style="font-size:9px; color:var(--text-muted); text-align:center; padding:8px;">No formats available</div>';
+      plSelectedEntry = null;
+      return;
+    }
+    // Default selection: for audio prefer m4a (matches the single-download
+    // "Best" pick); for video take the top quality.
+    const defaultIdx = plKind === 'audio'
+      ? Math.max(0, fmts.findIndex(f => f.ext === 'm4a'))
+      : 0;
+    plSelectedEntry = fmts[defaultIdx] || fmts[0];
+
+    list.innerHTML = fmts.map((f, idx) => {
+      const per = plEstimateFor(f);
+      const total = per * (plInfo.count || 0);
+      const perStr = per > 0 ? `≈ ${formatBytes(per)}/video` : '';
+      const totalStr = total > 0 ? `· ≈ ${formatBytes(total)} total` : '';
+      return `
+        <div class="pl-quality-row ${idx === defaultIdx ? 'selected' : ''}" data-pl-fmt="${f.format_id}">
+          <span class="pl-dot"></span>
+          <span style="font-size:10px; color:var(--text-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHTML(f.quality_label || f.format_id)} <span style="color:var(--text-muted);">· ${escapeHTML(f.ext || '')}</span></span>
+          <span style="margin-left:auto; font-size:8px; color:var(--text-muted); white-space:nowrap;">${perStr} ${totalStr}</span>
+        </div>`;
+    }).join('');
+
+    list.querySelectorAll('.pl-quality-row').forEach(row =>
+      row.addEventListener('click', () => {
+        list.querySelectorAll('.pl-quality-row').forEach(r => r.classList.remove('selected'));
+        row.classList.add('selected');
+        const fid = row.dataset.plFmt;
+        plSelectedEntry = fmts.find(f => String(f.format_id) === String(fid)) || null;
+      })
+    );
   }
 
   function restoreFormatPageUI() {
@@ -1889,31 +1968,22 @@ ${isComplete && d.path ? `
     if (hero) hero.style.display = 'none';
   }
 
-  async function startPlaylistBatch(kind) {
-    if (!currentPlaylistId) return;
-
-    // Resolve title + count first so the confirmation isn't blind.
-    let info = playlistInfoCache.get(currentPlaylistId);
-    if (!info || (Date.now() - info.ts) > 10 * 60 * 1000) {
-      try {
-        const res = await apiFetch(`/playlist/info?playlist_id=${encodeURIComponent(currentPlaylistId)}`);
-        const data = await res.json();
-        if (!res.ok || typeof data.count !== 'number') {
-          showToast('Playlist failed: ' + (data.detail || 'unknown error'), 'error', 4500);
-          return;
-        }
-        info = { title: data.title, count: data.count, ts: Date.now() };
-        playlistInfoCache.set(currentPlaylistId, info);
-      } catch (e) {
-        debugLog(e);
-        showToast('Could not reach the engine. Is it running?', 'error', 4500);
-        return;
-      }
+  async function startPlaylistBatch() {
+    if (!currentPlaylistId || !plInfo || !plSelectedEntry) {
+      showToast('Pick a quality first', 'error', 3000);
+      return;
     }
+    const entry = plSelectedEntry;
+    const formatId = plKind === 'audio'
+      ? String(entry.format_id)
+      : (entry.has_audio ? String(entry.format_id) : `${entry.format_id}+bestaudio`);
+    const per = plEstimateFor(entry);
+    const total = per * (plInfo.count || 0);
+    const sizeLine = per > 0 ? `\n≈ ${formatBytes(per)}/video · ≈ ${formatBytes(total)} total` : '';
 
     const ok = await showConfirmDialog(
-      `Download "${info.title}"?\n\n${info.count} videos as ${kind} → new folder named after the playlist.\nYou can close this popup — the engine keeps going.`,
-      `Download ${info.count}`, 'Cancel'
+      `Download "${plInfo.title}"?\n\n${plInfo.count} videos · ${entry.quality_label || formatId}${sizeLine}\n→ new folder named after the playlist.\nYou can close this popup — the engine keeps going.`,
+      `Download ${plInfo.count}`, 'Cancel'
     );
     if (!ok) return;
 
@@ -1921,7 +1991,7 @@ ${isComplete && d.path ? `
       const res = await apiFetch('/playlist/start', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ playlist_id: currentPlaylistId, kind })
+        body: JSON.stringify({ playlist_id: currentPlaylistId, kind: plKind, format_id: formatId })
       });
       const data = await res.json();
       if (res.ok && data.batch_id) {
@@ -1937,20 +2007,19 @@ ${isComplete && d.path ? `
   }
 
   function wirePlaylistButton() {
-    // Watch pages: compact button, kind follows the active sub-tab.
+    // Watch pages: compact button opens the same quality picker.
     document.getElementById('playlistDownloadBtn')?.addEventListener('click', () => {
-      const audioActive = document.getElementById('dlBasicTabAudio')?.classList.contains('active');
-      startPlaylistBatch(audioActive ? 'audio' : 'video');
+      if (currentPlaylistId) showPlaylistPicker(false);
     });
-
-    // Playlist pages: explicit choice buttons on the hero card.
-    document.getElementById('playlistHeroAudio')?.addEventListener('click', () => startPlaylistBatch('audio'));
-    document.getElementById('playlistHeroVideo')?.addEventListener('click', () => startPlaylistBatch('video'));
-
-    // Keep the (audio)/(video) label in sync with the active sub-tab.
-    for (const tabId of ['dlBasicTabVideo', 'dlBasicTabAudio']) {
-      document.getElementById(tabId)?.addEventListener('click', updatePlaylistButton);
-    }
+    // Picker controls.
+    document.getElementById('plKindAudio')?.addEventListener('click', () => setPlKind('audio'));
+    document.getElementById('plKindVideo')?.addEventListener('click', () => setPlKind('video'));
+    document.getElementById('plStartBtn')?.addEventListener('click', startPlaylistBatch);
+    document.getElementById('plBackBtn')?.addEventListener('click', async () => {
+      restoreFormatPageUI();
+      updatePlaylistButton();
+      await fetchAndRenderFormats();
+    });
   }
   wirePlaylistButton();
 

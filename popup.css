@@ -1771,3 +1771,45 @@ body.expanded {
 .toast-error {
   border-left: 3px solid var(--accent-danger);
 }
+
+/* Playlist quality picker */
+.pl-kind-btn {
+  flex: 1;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  padding: 5px 6px;
+  font-size: 10px;
+  cursor: pointer;
+}
+.pl-kind-btn.active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #fff;
+}
+.pl-quality-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  background: var(--bg-primary);
+}
+.pl-quality-row.selected {
+  border-color: var(--accent-primary);
+  background: rgba(37, 99, 235, 0.12);
+}
+.pl-quality-row .pl-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-muted);
+  flex-shrink: 0;
+}
+.pl-quality-row.selected .pl-dot {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+}
