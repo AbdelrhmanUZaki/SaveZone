@@ -1633,9 +1633,35 @@ document.addEventListener('DOMContentLoaded', () => {
 
       updatePlaylistBatches(response?.batches || [], downloads);
 
-      // Batch-owned downloads are represented in the batch card instead.
+      // Batch-owned downloads are represented in the batch card / batch
+      // history row instead of individual rows.
       const activeList = downloads.filter(d => (d.state === 'in_progress' || d.state === 'paused') && !d.batch_id);
-      const historyList = downloads.filter(d => ['finished', 'cancelled', 'error', 'already_exists'].includes(d.state));
+      const historyList = downloads.filter(d => ['finished', 'cancelled', 'error', 'already_exists'].includes(d.state) && !d.batch_id);
+
+      // Finished/cancelled batches land in Recent Activity, styled like
+      // the single-download history rows.
+      const terminalBatches = (response?.batches || []).filter(b => b.state === 'finished' || b.state === 'cancelled');
+      const batchHistoryHtml = terminalBatches.map(b => {
+        const stats = b.stats || { done: 0, failed: 0, total: 0 };
+        const safeTitle = escapeHTML(b.title || 'Playlist');
+        const isFinished = b.state === 'finished';
+        const icon = isFinished ? '✓' : '✗';
+        const color = isFinished ? 'var(--accent-success)' : 'var(--text-muted)';
+        const failed = (b.entries || []).filter(e => e.status === 'error');
+        const tooltip = failed.length ? '\nFailed: ' + failed.map(f => f.title).join('\n') : '';
+        const countText = isFinished ? `${stats.done}/${stats.total}` : `cancelled · ${stats.done}/${stats.total}`;
+        return `
+        <div style="display:flex; align-items:center; justify-content:space-between; padding: 5px 2px; border-bottom: 1px solid rgba(255,255,255,0.03); gap:6px;">
+          <div style="display:flex; align-items:center; gap:6px; overflow:hidden;">
+             <span style="color:${color}; font-weight:700; font-size:10px; width:12px; text-align:center;">${icon}</span>
+             <div style="font-size: 9px; color: var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" dir="auto" title="${safeTitle}${tooltip}">🎼 ${safeTitle}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+             <span style="font-size:8px; color:var(--text-muted);">${countText}</span>
+             ${b.dir ? `<button class="reveal-btn" data-path="${encodeURIComponent(b.dir)}" style="background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:3px; padding:2px 5px; cursor:pointer; font-size:8px; transition:all 0.15s;" title="Open folder">📂</button>` : ''}
+          </div>
+        </div>`;
+      }).join('');
 
       const buildActiveHtml = (list) => list.map(d => {
         const safeName = escapeHTML(d.name || 'Download');
@@ -1724,9 +1750,9 @@ ${isComplete && d.path ? `
         stopDownloadsPolling();
       }
 
-      if (historyList.length > 0) {
+      if (historyList.length > 0 || batchHistoryHtml) {
         if (completedDownloadsSection) completedDownloadsSection.style.display = 'block';
-        if (completedDownloadsList) completedDownloadsList.innerHTML = buildHistoryHtml(historyList);
+        if (completedDownloadsList) completedDownloadsList.innerHTML = batchHistoryHtml + buildHistoryHtml(historyList);
       } else {
         if (completedDownloadsSection) completedDownloadsSection.style.display = 'none';
         if (completedDownloadsList) completedDownloadsList.innerHTML = '';
@@ -1942,7 +1968,10 @@ ${isComplete && d.path ? `
   })();
 
   function updatePlaylistBatches(batches, downloads) {
-    window._lastBatches = batches;
+    window._lastBatches = batches; // full list drives the polling decision
+    // This section is for ACTIVE batches only — terminal batches are
+    // rendered as rows in Recent Activity instead.
+    batches = (batches || []).filter(b => b.state === 'running' || b.state === 'paused');
     const section = document.getElementById('playlistBatches');
     const list = document.getElementById('playlistBatchesList');
     if (!section || !list) return;
@@ -2002,8 +2031,6 @@ ${isComplete && d.path ? `
                    <button class="dl-ctrl-btn dl-cancel-btn" data-batch-cancel="${b.id}" title="Cancel batch">
                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                    </button>`;
-      } else if (b.dir) {
-        buttons = `<button class="reveal-btn" data-batch-reveal="${encodeURIComponent(b.dir)}" style="background:var(--bg-elevated); border:1px solid var(--border-subtle); color:var(--text-primary); border-radius:3px; padding:2px 5px; cursor:pointer; font-size:8px;" title="Open folder">📂</button>`;
       }
 
       return `
