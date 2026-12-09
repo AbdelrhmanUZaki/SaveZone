@@ -19,10 +19,134 @@ const LAST_ACTIVE_SESSION_TAB_KEY = 'lastActiveSessionTabId';
 // Track which tabs currently have SaveZone audio active in memory for fast routing.
 let activeAudioTabs = new Map(); // tabId -> { videoId, title, isPlaying, tabId, updatedAt }
 
+// ---- Engine auto-start (native messaging host, no visible window) ----
+const NATIVE_HOST = 'com.savezone.launcher';
+let ensureEnginePromise = null;
+let lastEnsureFailureAt = 0;
+
+async function pingEngine() {
+  try {
+    const r = await fetch(`${API_BASE}/ping`, { cache: 'no-store' });
+    return r.ok;
+  } catch (e) {
+    return false;
+  }
+}
+
+function startEngineViaNative() {
+  return new Promise((resolve) => {
+    let port;
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { port && port.disconnect(); } catch (e) { /* already closed */ }
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), 35000);
+    try {
+      port = chrome.runtime.connectNative(NATIVE_HOST);
+    } catch (e) {
+      finish({ ok: false, reason: 'native_unavailable' });
+      return;
+    }
+    port.onMessage.addListener((m) => finish(m && typeof m === 'object' ? m : { ok: false, reason: 'bad_reply' }));
+    port.onDisconnect.addListener(() => {
+      const err = chrome.runtime.lastError;
+      finish({ ok: false, reason: err ? err.message : 'disconnected' });
+    });
+    try { port.postMessage({ cmd: 'start' }); } catch (e) { finish({ ok: false, reason: 'post_failed' }); }
+  });
+}
+
+function ensureEngine() {
+  if (ensureEnginePromise) return ensureEnginePromise;
+  ensureEnginePromise = (async () => {
+    if (await pingEngine()) return { ok: true, already: true };
+    // Do not hammer the host when it is not installed or the runtime is broken.
+    if (Date.now() - lastEnsureFailureAt < 20000) return { ok: false, reason: 'recently_failed' };
+    const result = await startEngineViaNative();
+    if (!result.ok) {
+      lastEnsureFailureAt = Date.now();
+      return result;
+    }
+    for (let i = 0; i < 30; i += 1) {
+      if (await pingEngine()) return { ok: true, started: true };
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    lastEnsureFailureAt = Date.now();
+    return { ok: false, reason: 'engine_did_not_answer' };
+  })().finally(() => { ensureEnginePromise = null; });
+  return ensureEnginePromise;
+}
+
 function apiFetch(path, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set('X-SaveZone-Auth', API_AUTH_TOKEN);
-  return fetch(`${API_BASE}${path}`, { ...options, headers });
+  const doFetch = () => fetch(`${API_BASE}${path}`, { ...options, headers });
+  return doFetch().catch(async (error) => {
+    if (error instanceof TypeError) {
+      const started = await ensureEngine();
+      if (started.ok) return doFetch();
+    }
+    throw error;
+  });
+}
+
+
+// ---- Offscreen audio host (keeps media requests in the extension origin) ----
+let offscreenCreating = null;
+async function hasOffscreenDocument() {
+  if (!chrome.offscreen) return false;
+  try {
+    if (chrome.runtime.getContexts) {
+      const ctx = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
+      return ctx.length > 0;
+    }
+  } catch (e) { /* fall through */ }
+  return false;
+}
+async function ensureOffscreenDocument() {
+  if (!chrome.offscreen) throw new Error('Offscreen audio is not supported by this browser version');
+  if (await hasOffscreenDocument()) return;
+  if (!offscreenCreating) {
+    offscreenCreating = chrome.offscreen.createDocument({
+      url: 'offscreen.html',
+      reasons: ['AUDIO_PLAYBACK'],
+      justification: 'Play SaveZone audio from the local engine without the YouTube page loading local media.'
+    }).catch((e) => {
+      if (!/single offscreen|already exists/i.test(String((e && e.message) || e))) throw e;
+    }).finally(() => { offscreenCreating = null; });
+  }
+  await offscreenCreating;
+}
+function toOffscreen(payload) {
+  return chrome.runtime.sendMessage({ target: 'offscreen', ...payload });
+}
+async function handleAudioCommand(msg, sender) {
+  const tabId = sender && sender.tab ? sender.tab.id : null;
+  if (tabId === null) return { ok: false, error: 'Audio commands must come from a tab' };
+  const id = msg.op === 'probe' ? 'probe' : `${tabId}|${msg.id}`;
+  const { type, ...rest } = msg;
+  const needsDoc = msg.op === 'probe' || msg.op === 'src';
+  if (needsDoc) await ensureOffscreenDocument();
+  if (msg.op === 'src') {
+    // One player per tab: a new source replaces whatever this tab was playing,
+    // including an element a previous page load of the same tab left behind.
+    try { await toOffscreen({ op: 'destroyPrefix', prefix: `${tabId}|`, except: id }); } catch (e) { /* ignore */ }
+  }
+  else if (!(await hasOffscreenDocument())) {
+    return msg.op === 'destroy' || msg.op === 'pause' || msg.op === 'props'
+      ? { ok: true } : { ok: true, lost: true };
+  }
+  const res = await toOffscreen({ ...rest, id });
+  return res || { ok: false, error: 'No response from the audio page' };
+}
+async function destroyTabAudio(tabId) {
+  try {
+    if (await hasOffscreenDocument()) await toOffscreen({ op: 'destroyPrefix', prefix: `${tabId}|` });
+  } catch (e) { /* ignore */ }
 }
 
 function isEngineUnreachableError(error) {
@@ -153,6 +277,54 @@ async function getOtherActiveTabs(currentTabId) {
   return otherTabs;
 }
 
+function trackedPlayerTabId() {
+  let best = null;
+  for (const [tabId, info] of activeAudioTabs.entries()) {
+    const candidate = { tabId, isPlaying: !!(info && info.isPlaying), updatedAt: (info && info.updatedAt) || 0 };
+    if (!best) { best = candidate; continue; }
+    if (candidate.isPlaying !== best.isPlaying) {
+      if (candidate.isPlaying) best = candidate;
+      continue;
+    }
+    if (candidate.updatedAt > best.updatedAt) best = candidate;
+  }
+  return best ? best.tabId : null;
+}
+
+// The popup can only reach the content script of the tab it was opened on.
+// Opened on any other site it has no such tab, while the player keeps running
+// in its own YouTube tab, so transport commands (volume, speed, play/pause,
+// skip, seek) come here and get delivered to the tab that is playing.
+async function forwardPlayerCommand(payload) {
+  if (!payload || typeof payload.type !== 'string') return 0;
+  await pruneActiveAudioTabs();
+  const targets = new Set();
+  if (payload.type === 'VOLUME' || payload.type === 'SET_SPEED') {
+    // Preferences: every tab that plays with the extension should follow.
+    for (const tabId of activeAudioTabs.keys()) targets.add(tabId);
+  }
+  const main = trackedPlayerTabId();
+  if (main !== null) targets.add(main);
+  if (targets.size === 0) {
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (active && active.url && active.url.includes('youtube.com')) targets.add(active.id);
+  }
+  if (targets.size === 0) {
+    const tabs = await chrome.tabs.query({ url: '*://*.youtube.com/*' });
+    for (const tab of tabs || []) targets.add(tab.id);
+  }
+  let sent = 0;
+  for (const tabId of targets) {
+    try {
+      await chrome.tabs.sendMessage(tabId, payload);
+      sent += 1;
+    } catch (error) {
+      // the tab closed between the lookup and the send
+    }
+  }
+  return sent;
+}
+
 async function pauseOtherTrackedTabs(exceptTabId) {
   await pruneActiveAudioTabs();
 
@@ -183,6 +355,10 @@ function extractVideoId(url) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message && message.type === 'ENSURE_ENGINE') {
+    ensureEngine().then(sendResponse, (e) => sendResponse({ ok: false, reason: String(e && e.message || e) }));
+    return true;
+  }
   if (message.type === 'REGISTER_AUDIO_TAB') {
     const tabId = sender.tab?.id;
     if (tabId == null) {
@@ -199,6 +375,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
     setLastActiveSessionTab(tabId).catch(() => {});
     sendResponse({ success: true });
+  }
+
+  else if (message.type === 'PLAYER_COMMAND') {
+    forwardPlayerCommand(message.payload)
+      .then((sent) => sendResponse({ success: true, sent }))
+      .catch(() => sendResponse({ success: false, sent: 0 }));
+    return true;
   }
 
   else if (message.type === 'UNREGISTER_AUDIO_TAB') {
@@ -240,6 +423,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       bitrate: message.bitrate || 128,
       formats: message.formats || [],
       currentFormatId: message.currentFormatId || null,
+      audioLanguages: message.audioLanguages || [],
       isPlaying: true,
       updatedAt: Date.now()
     };
@@ -321,6 +505,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         isPlaying: session?.isPlaying || false,
         formats: session?.formats || [],
         currentFormatId: session?.currentFormatId || null,
+        audioLanguages: session?.audioLanguages || [],
         bandwidthUsed: totalUsed,
         durationListened: totalDur,
         history
@@ -510,6 +695,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  else if (message.type === 'DOWNLOAD_LINK') {
+    const { url, formatId, filename } = message;
+    const params = new URLSearchParams();
+    params.set('url', url);
+    if (formatId != null) params.set('format_id', formatId);
+    if (filename) params.set('filename', filename);
+
+    apiFetch(`/link/start?${params.toString()}`)
+      .then(r => r.json())
+      .then(data => {
+        if (data.detail) {
+          sendResponse({ success: false, error: String(data.detail) });
+          return;
+        }
+        sendResponse({
+          success: true,
+          downloadId: data.download_id,
+          status: data.status,
+          renamed_old: data.renamed_old
+        });
+      })
+      .catch(e => {
+        sendResponse({
+          success: false,
+          error: e.message,
+          engineOffline: isEngineUnreachableError(e)
+        });
+      });
+
+    return true;
+  }
+
   else if (message.type === 'GET_ACTIVE_DOWNLOADS') {
     Promise.allSettled([
       apiFetch('/downloads/status').then(r => r.json()),
@@ -557,6 +774,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  else if (message.type === 'RESET_TAB_AUDIO') {
+    // Sent by a content script on load and on pagehide: whatever this tab was
+    // playing belongs to a document that is gone or going.
+    const resetTabId = sender && sender.tab ? sender.tab.id : null;
+    if (resetTabId === null) {
+      sendResponse({ success: false });
+      return true;
+    }
+    destroyTabAudio(resetTabId).then(
+      () => sendResponse({ success: true }),
+      () => sendResponse({ success: false })
+    );
+    return true;
+  }
+
+  else if (message.type === 'RA_CMD') {
+    handleAudioCommand(message, sender)
+      .then(sendResponse)
+      .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
+
+  else if (message.type === 'RA_EVT') {
+    // Event from the offscreen audio page; route it to the owning tab.
+    const sep = String(message.id || '').indexOf('|');
+    if (sep > 0 && !sender.tab) {
+      const tabId = Number(message.id.slice(0, sep));
+      chrome.tabs.sendMessage(tabId, { ...message, id: message.id.slice(sep + 1) }).catch(() => {});
+    }
+    return false;
+  }
+
   else if (message.type === 'ENGINE_FETCH') {
     // Relay engine requests for content scripts. Page-context fetches to
     // http://127.0.0.1 can be blocked by Brave's local-network/mixed-content
@@ -592,6 +841,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  // A document load in the tab means the previous document is gone; its
+  // offscreen audio must not keep streaming under the new page.
+  if (changeInfo.status === 'loading') destroyTabAudio(tabId);
   if (!changeInfo.url || !changeInfo.url.includes('youtube.com')) return;
 
   const currentVideoId = extractVideoId(changeInfo.url);
@@ -610,6 +862,12 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  destroyTabAudio(tabId);
   activeAudioTabs.delete(tabId);
   removeSessionStateForTab(tabId).catch(() => {});
 });
+
+
+// Bring the engine up as soon as the browser starts, so it is ready before the first video.
+chrome.runtime.onStartup.addListener(() => { ensureEngine().catch(() => {}); });
+chrome.runtime.onInstalled.addListener(() => { ensureEngine().catch(() => {}); });

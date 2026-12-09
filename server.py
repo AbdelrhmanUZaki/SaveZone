@@ -1,4 +1,6 @@
+import base64
 import json
+import logging
 import os
 import re
 import subprocess
@@ -8,7 +10,7 @@ import time
 import traceback
 import urllib.request
 import uuid
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,10 +21,16 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from platform_paths import downloads_dir, settings_dir
 
 
 class SavePathRequest(BaseModel):
     path: str
+
+
+class SubtitleSettingsRequest(BaseModel):
+    enabled: bool | None = None
+    langs: str | None = None
 
 
 class PlaylistStartRequest(BaseModel):
@@ -36,6 +44,10 @@ class PlaylistStartRequest(BaseModel):
 FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
 API_AUTH_TOKEN = "savezone-local-2026"
 
+# One source for the engine version: /ping reports it and the tests compare it
+# with manifest.json, so a release bump is this line plus the two manifests.
+ENGINE_VERSION = "1.9.13"
+
 # Resolved stream URLs are cached so /stream followed by /audio doesn't
 # extract the same video twice. googlevideo URLs live ~6h; refresh hourly.
 STREAM_URL_TTL_SECONDS = 3600
@@ -43,16 +55,23 @@ _stream_url_cache: dict[str, dict] = {}
 _stream_url_cache_lock = threading.Lock()
 
 # Persist the chosen save folder so it survives engine restarts.
-SETTINGS_DIR = Path(
-    os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
-) / "savezone"
+SETTINGS_DIR = settings_dir()
 SETTINGS_FILE = SETTINGS_DIR / "settings.json"
 
 
 def load_persisted_save_path() -> Path | None:
     try:
-        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        path = Path(os.path.expanduser(str(data.get("save_path", "")))).resolve()
+        source = SETTINGS_FILE
+        legacy = Path.home() / ".config" / "savezone" / "settings.json"
+        if not source.exists() and os.name == "nt" and legacy.exists():
+            source = legacy
+        data = json.loads(source.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
+        raw_path = data.get("save_path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return None
+        path = Path(os.path.expanduser(raw_path)).resolve()
         if path.is_dir():
             return path
     except (OSError, ValueError):
@@ -60,17 +79,50 @@ def load_persisted_save_path() -> Path | None:
     return None
 
 
-def persist_save_path(path: Path) -> None:
+def read_settings() -> dict:
+    try:
+        data = json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_settings(update: dict) -> None:
+    """Merge keys into settings.json so one setting never erases another."""
     try:
         SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
-        SETTINGS_FILE.write_text(
-            json.dumps({"save_path": str(path)}), encoding="utf-8"
-        )
+        data = read_settings()
+        data.update(update)
+        tmp = SETTINGS_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, SETTINGS_FILE)
     except OSError:
         traceback.print_exc()
 
 
-SAVE_PATH = Path(os.path.expanduser("~/Downloads")).resolve()
+def persist_save_path(path: Path) -> None:
+    write_settings({"save_path": str(path)})
+
+
+DEFAULT_SUBTITLE_LANGS = "ar,en"
+_LANG_RE = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+
+
+def parse_langs(raw: str | None) -> list[str]:
+    out: list[str] = []
+    for part in re.split(r"[,\s;]+", raw or ""):
+        if part and _LANG_RE.match(part) and part not in out:
+            out.append(part)
+    return out[:6]
+
+
+def get_subtitle_settings() -> dict:
+    data = read_settings()
+    langs = parse_langs(data.get("subtitle_langs")) or parse_langs(DEFAULT_SUBTITLE_LANGS)
+    return {"enabled": bool(data.get("subtitles_enabled", False)), "langs": ",".join(langs)}
+
+
+SAVE_PATH = downloads_dir()
 _persisted_path = load_persisted_save_path()
 if _persisted_path is not None:
     SAVE_PATH = _persisted_path
@@ -168,6 +220,286 @@ def sanitize_video_id(video_id: str) -> str:
     return video_id
 
 
+def sanitize_link_url(url: str) -> str:
+    """Validate a user-pasted media URL for the any-link downloader.
+
+    http/https only, no credentials/whitespace, sane length. yt-dlp itself
+    decides whether the site is supported; this is just input hygiene.
+    """
+    url = (url or "").strip()
+    if not url or len(url) > 2048:
+        raise HTTPException(status_code=400, detail="Invalid URL")
+    if any(ch.isspace() for ch in url):
+        raise HTTPException(status_code=400, detail="Invalid URL")
+    if not re.match(r"^https?://", url, flags=re.IGNORECASE):
+        raise HTTPException(status_code=400, detail="Only http(s) links are supported")
+    netloc = urlsplit(url).netloc
+    if not netloc or "@" in netloc:
+        raise HTTPException(status_code=400, detail="URLs with credentials are not allowed")
+    return url
+
+
+# ---- Adult-site block for the link downloader -------------------------------
+# /link/formats and /link/start hand any URL to yt-dlp, which will happily read
+# adult sites. The block lives here, in the engine, so the popup (or a message
+# from a page) cannot skip it. Two layers: the URL itself, and what yt-dlp
+# reports about the media (age limit or a known adult extractor).
+ADULT_BLOCKED = "ADULT_BLOCKED"
+
+ADULT_DOMAINS = frozenset("""
+4tube.com alphaporno.com anysex.com ashemaletube.com beeg.com bongacams.com
+brazzers.com cam4.com chaturbate.com drtuber.com e-hentai.org empflix.com
+eporner.com erome.com fansly.com fakehub.com gotporn.com hanime.tv hclips.com
+hdzog.com hdzog.tube hellporno.com hitomi.la hotmovs.com hotmovs.tube
+hqporner.com inporn.com javhd.com jerkmate.com livejasmin.com lovehomeporn.com
+manyvids.com missav.com motherless.com moviefap.com myfreecams.com netfapx.com
+nhentai.net nubiles-porn.com nudevista.com nuvid.com onlyfans.com porn.com
+pornbox.com pornerbros.com pornflip.com pornhub.com pornhub.net pornhub.org
+pornhubpremium.com pornhubpremium.net pornhubpremium.org pornone.com
+pornotube.com pornovoisines.com pornoxo.com porntop.com porntrex.com
+porntube.com privatehomeclips.com realitykings.com redtube.com rule34.xxx
+sexu.com slutload.com smutty.com spankbang.com stripchat.com sunporno.com
+thisvid.com thumbzilla.com tnaflix.com tubegalore.com tubepornclassic.com
+txxx.com txxx.tube upornia.com vjav.com xhamster.com xhamster.desi
+xhamster.one xhday.com xhms.pro xhvid.com xnxx.com xozilla.com
+xvideos.com xvideos.es xxxymovies.com youjizz.com youporn.com zenporn.com
+""".split())
+
+# Whole host labels only: "sex.com" is blocked, "sussex.ac.uk" is not.
+ADULT_LABELS = frozenset({
+    "sex", "porn", "porno", "xxx", "hentai", "nsfw", "adult", "camsex", "sexcam",
+})
+
+# Substrings that are adult brands on their own. Kept away from words that show
+# up in innocent hosts ("sex" inside sussex/essex, "tube" inside youtube).
+ADULT_HOST_TOKENS = (
+    "porn", "xxx", "hentai", "xnxx", "xvideos", "xhamster", "spankbang",
+    "onlyfans", "chaturbate", "stripchat", "bongacams", "cam4", "brazzers",
+    "realitykings", "bangbros", "manyvids", "fansly", "erome", "motherless",
+    "hclips", "hdzog", "upornia", "vjav", "porntrex", "drtuber", "gotporn",
+    "sunporno", "beeg", "tnaflix", "empflix", "moviefap", "thumbzilla",
+    "youjizz", "eporner", "redtube", "youporn", "nuvid", "nudevista",
+    "xozilla", "netfapx", "ashemaletube", "jerkmate", "myfreecams",
+    "livejasmin", "missav", "nhentai", "hanime", "rule34", "hqporner",
+    "thisvid", "tubegalore", "smutty", "pornone",
+)
+
+# yt-dlp extractor keys (lowercased) that are adult sites.
+ADULT_EXTRACTORS = frozenset({
+    "4tube", "alphaporno", "beeg", "bongacams", "cam4", "chaturbate",
+    "drtuber", "empflix", "eporner", "hellporno", "lovehomeporn", "manyvids",
+    "motherless", "moviefap", "nubilesporn", "nuvid", "pornflip", "pornhub",
+    "pornhubpagedvideolist", "pornhubplaylist", "pornhubuser",
+    "pornhubuservideosupload", "porntop", "porntube", "pornbox", "pornerbros",
+    "pornovoisines", "pornoxo", "pornotube", "redtube", "sexu", "slutload",
+    "spankbang", "spankbangplaylist", "stripchat", "sunporno", "tnaflix",
+    "tnaflixnetworkembed", "txxx", "xhamster", "xhamsterembed", "xhamsteruser",
+    "xnxx", "xvideos", "xxxymovies", "youjizz", "youporn", "zenporn",
+})
+
+
+def host_of(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").strip(".").lower()
+    except ValueError:
+        return ""
+
+
+def is_adult_url(url: str) -> bool:
+    """True when a link points at a known adult site or adult host name."""
+    host = host_of(url)
+    if not host:
+        return False
+    if host in ADULT_DOMAINS:
+        return True
+    for domain in ADULT_DOMAINS:
+        if host.endswith("." + domain):
+            return True
+    for label in host.split("."):
+        if label in ADULT_LABELS:
+            return True
+        if any(token in label for token in ADULT_HOST_TOKENS):
+            return True
+    return False
+
+
+def is_adult_info(info: object) -> bool:
+    """True when yt-dlp reports adult media (age limit or adult extractor)."""
+    if not isinstance(info, dict):
+        return False
+    try:
+        if int(info.get("age_limit") or 0) >= 18:
+            return True
+    except (TypeError, ValueError):
+        pass
+    for field in ("extractor_key", "extractor"):
+        name = str(info.get(field) or "").strip().lower()
+        if name and name in ADULT_EXTRACTORS:
+            return True
+    entries = info.get("entries")
+    if isinstance(entries, (list, tuple)):
+        for entry in entries:
+            if is_adult_info(entry):
+                return True
+    return False
+
+
+def is_adult_result(info: object) -> bool:
+    """Adult check on what yt-dlp returned, not only on the URL we were given.
+
+    The page URL matters: when a short link's redirect cannot be resolved here
+    (unreachable hop, JavaScript or meta refresh), yt-dlp follows it itself and
+    reports the real page as webpage_url/original_url. Without this check such
+    a link would reach the adult site through the generic extractor.
+    """
+    if is_adult_info(info):
+        return True
+    if not isinstance(info, dict):
+        return False
+    for field in ("webpage_url", "original_url"):
+        value = info.get(field)
+        if isinstance(value, str) and value and is_adult_url(value):
+            return True
+    entries = info.get("entries")
+    if isinstance(entries, (list, tuple)):
+        for entry in entries:
+            if isinstance(entry, dict) and is_adult_result(entry):
+                return True
+    return False
+
+
+# What the popup says for each class of yt-dlp failure. yt-dlp's own text is
+# English jargon wrapped in "ERROR: [extractor] id:" and the user was reading it
+# verbatim in the download list.
+DOWNLOAD_ERROR_HINTS = (
+    ("in your country", "This video is not available in your region."),
+    ("not available from your location", "This video is not available in your region."),
+    ("confirm your age", "This video is age-restricted and cannot be downloaded."),
+    ("age-restricted", "This video is age-restricted and cannot be downloaded."),
+    ("private video", "This video is private."),
+    ("members-only", "This video is for channel members only."),
+    ("this video is unavailable", "This video is unavailable."),
+    ("video unavailable", "This video is unavailable."),
+    ("requested format is not available", "This video does not offer that format. Pick another quality."),
+    ("no video formats found", "This video has no downloadable formats."),
+    ("no audio format found", "This video has no audio track to download."),
+    ("no space left on device", "The save folder is full. Free some space and try again."),
+    ("errno 28", "The save folder is full. Free some space and try again."),
+    ("permission denied", "SaveZone cannot write to the save folder. Choose another folder."),
+    ("errno 13", "SaveZone cannot write to the save folder. Choose another folder."),
+    ("file name too long", "The file name would be too long for Windows. Pick a shorter title."),
+    ("unsupported url", "This link is not supported."),
+    ("is not a valid url", "This link is not supported."),
+    ("unable to download webpage", "The site could not be reached. Check your connection and try again."),
+    ("failed to resolve", "The site could not be reached. Check your connection and try again."),
+    ("connection refused", "The site could not be reached. Check your connection and try again."),
+    ("timed out", "The site took too long to answer. Try again."),
+    ("http error 403", "The site refused the download (HTTP 403). Try again later."),
+    ("http error 429", "The site is limiting downloads right now (HTTP 429). Try again later."),
+)
+
+
+def public_download_error(exc: Exception) -> str:
+    """Error text for the popup: plain English, never an internal block code."""
+    text = str(exc)
+    if ADULT_BLOCKED in text:
+        return "Download failed. Please try again."
+    lowered = text.lower()
+    for needle, message in DOWNLOAD_ERROR_HINTS:
+        if needle in lowered:
+            return message
+    cleaned = re.sub(r"\x1b\[[0-9;]*m", "", text).strip()
+    cleaned = re.sub(r"^ERROR:\s*", "", cleaned)
+    cleaned = re.sub(r"^\[[^\]]+\]\s*[^\s:]*:\s*", "", cleaned)
+    cleaned = " ".join(cleaned.split())
+    return cleaned[:200] or "The download failed. Please try again."
+
+
+def ensure_link_allowed(url: str) -> None:
+    if is_adult_url(url):
+        raise HTTPException(status_code=403, detail=ADULT_BLOCKED)
+
+
+def adult_match_filter(info_dict, *, incomplete: bool = False):
+    """yt-dlp match_filter: refuse adult media during the download itself."""
+    if is_adult_result(info_dict):
+        raise yt_dlp.utils.DownloadError(ADULT_BLOCKED)
+    return None
+
+
+def link_key_for_url(url: str) -> str:
+    """Stable synthetic key for a link download (video_id slot)."""
+    import hashlib
+    return "link_" + hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+
+
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+class _RedirectCaptured(Exception):
+    def __init__(self, url: str):
+        super().__init__(url)
+        self.url = url
+
+
+class _CaptureRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Abort at the first redirect instead of following it: we want the
+    Location, not the target's bytes (the target can be a media file)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        raise _RedirectCaptured(newurl)
+
+
+def resolve_link_url(url: str) -> str:
+    """Unwrap short links (lnkd.in, bit.ly, t.co, ...) to the final URL.
+
+    Follows up to 5 redirect hops without ever downloading a body, no
+    cookies, browser UA. yt-dlp extractors match the canonical URL much
+    more reliably than a shortener hop. Falls back to the last URL that
+    still worked when a hop fails.
+    """
+    opener = urllib.request.build_opener(_CaptureRedirectHandler())
+    current = url
+    for _ in range(5):
+        try:
+            req = urllib.request.Request(current, headers={"User-Agent": BROWSER_UA})
+            with opener.open(req, timeout=10) as resp:
+                final = resp.geturl() or current
+            return final if re.match(r"^https?://", final, flags=re.IGNORECASE) else current
+        except _RedirectCaptured as hop:
+            if not re.match(r"^https?://", hop.url, flags=re.IGNORECASE):
+                return current
+            current = hop.url
+        except Exception:
+            return current
+    return current
+
+
+def extract_link_info(url: str) -> dict:
+    """Extract info for a pasted link with one retry.
+
+    Guest extraction from sites like LinkedIn is flaky (rate limits, A/B
+    guest pages); one retry absorbs most transient failures without
+    hiding systematic ones.
+    """
+    last_exc: Exception | None = None
+    for attempt in (1, 2):
+        try:
+            with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
+                info = ydl.extract_info(url, download=False)
+            if info is not None:
+                return info
+            last_exc = RuntimeError("Could not read this link")
+        except Exception as exc:
+            last_exc = exc
+        if attempt == 1:
+            time.sleep(1)
+    raise last_exc  # type: ignore[misc]
+
+
 def record_download_output(dl_id: str, filename: str | None) -> None:
     if not filename:
         return
@@ -218,7 +550,10 @@ def get_ydl_common_opts(pin_android: bool = False) -> dict:
         "noprogress": True,
         "logger": _NullYdlLogger(),
         "noplaylist": True,
-        "nocheckcertificate": True,
+        "socket_timeout": 20,
+        "retries": 3,
+        "windowsfilenames": os.name == "nt",
+        "trim_file_name": 150,
     }
     if pin_android:
         # Only for playback: format 18 (the streaming source) comes from the
@@ -233,7 +568,10 @@ def get_ydl_common_opts(pin_android: bool = False) -> dict:
 
 @app.get("/ping")
 async def ping():
-    return {"status": "ok", "mode": os.getenv("ENGINE_MODE", "manual")}
+    ytdlp_ver = getattr(yt_dlp.version, "__version__", "unknown")
+    return {"status": "ok", "mode": os.getenv("ENGINE_MODE", "manual"),
+            "engine": "savezone", "instance": os.getenv("SAVEZONE_INSTANCE_ID", ""),
+            "version": f"{ENGINE_VERSION}-windows", "ytdlp_version": ytdlp_ver}
 
 
 def collect_and_dedupe_formats(info: dict) -> dict:
@@ -273,6 +611,19 @@ def collect_and_dedupe_formats(info: dict) -> dict:
         ext = fmt.get("ext")
         fps = round(fmt.get("fps") or 0)
 
+        # Sites like LinkedIn serve progressive mp4s with both codecs
+        # unknown: neither branch below would keep them. Classify by
+        # container when codec info is missing entirely.
+        if vcodec is None and acodec is None and fmt.get("url"):
+            container = (ext or "").lower()
+            if container in ("mp4", "m4v", "mov", "webm", "mkv", "avi"):
+                vcodec = "unknown"
+                acodec = "unknown"
+                height = 0
+            elif container in ("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac"):
+                vcodec = "none"
+                acodec = acodec or "unknown"
+
         if (vcodec == "none" or not vcodec) and (acodec != "none" and acodec):
             audio_formats.append(
                 {
@@ -281,16 +632,17 @@ def collect_and_dedupe_formats(info: dict) -> dict:
                     "abr": round(fmt.get("abr", 0) or 0),
                     "filesize": filesize,
                     "acodec": acodec,
+                    "language": fmt.get("language"),
                     "codec_rank": audio_codec_rank(acodec),
                     "quality_label": f"{round(fmt.get('abr', 0) or 0)} kbps",
                 }
             )
-        elif (vcodec != "none" and vcodec) and height:
+        elif (vcodec != "none" and vcodec) and (height or vcodec == "unknown"):
             video_formats.append(
                 {
                     "format_id": format_id,
                     "ext": ext or "mp4",
-                    "resolution": f"{height}p",
+                    "resolution": f"{height}p" if height else "unknown",
                     "height": height,
                     "width": width,
                     "filesize": filesize,
@@ -298,7 +650,15 @@ def collect_and_dedupe_formats(info: dict) -> dict:
                     "vcodec": vcodec,
                     "codec_rank": video_codec_rank(vcodec),
                     "has_audio": bool(acodec and acodec != "none"),
-                    "quality_label": f"{height}p" + (f" {fps}fps" if fps else ""),
+                    "quality_label": (
+                        f"{height}p" + (f" {fps}fps" if fps else "")
+                        if height
+                        else (
+                            f"{round(fmt.get('tbr') or 0)} kbps"
+                            if fmt.get("tbr")
+                            else (fmt.get("format_note") or f"Video ({ext or 'mp4'})")
+                        )
+                    ),
                 }
             )
 
@@ -312,9 +672,11 @@ def collect_and_dedupe_formats(info: dict) -> dict:
     )
 
     def dedupe_audio(formats: list[dict]) -> list[dict]:
-        seen: dict[int, dict] = {}
+        seen: dict[tuple, dict] = {}
         for fmt in formats:
-            bucket = round(fmt["abr"] / 32) * 32
+            # Bucket per language too, so a dubbed track is never merged
+            # away against the original-language track of similar bitrate.
+            bucket = (fmt.get("language") or "", round(fmt["abr"] / 32) * 32)
             if (
                 bucket not in seen
                 or fmt["codec_rank"] < seen[bucket]["codec_rank"]
@@ -344,13 +706,14 @@ def collect_and_dedupe_formats(info: dict) -> dict:
         "title": info.get("title", "YouTube Video"),
         "audio_formats": dedupe_audio(audio_formats),
         "audio_formats_all": audio_formats,
+        "audio_languages": list_audio_languages(audio_formats),
         "video_formats": dedupe_video(video_formats),
         "video_formats_all": video_formats,
     }
 
 
 @app.get("/formats/{video_id}")
-async def get_formats(
+def get_formats(
     video_id: str, x_savezone_auth: str | None = Header(default=None)
 ):
     require_auth(x_savezone_auth)
@@ -363,7 +726,7 @@ async def get_formats(
             )
         return collect_and_dedupe_formats(info)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail=public_download_error(exc))
 
 
 @app.get("/downloads/status")
@@ -421,7 +784,7 @@ PLAYLIST_INFO_TTL_SECONDS = 3600
 
 
 @app.get("/playlist/info")
-async def playlist_info(
+def playlist_info(
     playlist_id: str,
     refresh: bool = False,
     x_savezone_auth: str | None = Header(default=None),
@@ -554,6 +917,248 @@ async def set_save_path(
         return {"status": "error", "message": f"Invalid path: {str(exc)}"}
 
 
+_picker_lock = threading.Lock()
+
+_WIN_PICKER_PS = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$u32def = @'
+using System;
+using System.Runtime.InteropServices;
+public static class U32 {
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(System.IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(System.IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int dwProcessId);
+  [DllImport("user32.dll")] static extern System.IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  public static void ForceForeground(System.IntPtr h) {
+    AllowSetForegroundWindow(-1);
+    System.IntPtr fore = GetForegroundWindow();
+    uint proc;
+    uint foreThread = fore == System.IntPtr.Zero ? 0 : GetWindowThreadProcessId(fore, out proc);
+    uint cur = GetCurrentThreadId();
+    bool attached = foreThread != 0 && foreThread != cur && AttachThreadInput(cur, foreThread, true);
+    BringWindowToTop(h);
+    SetForegroundWindow(h);
+    if (attached) AttachThreadInput(cur, foreThread, false);
+  }
+}
+'@
+Add-Type -TypeDefinition $u32def
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.ShowInTaskbar = $false
+$owner.FormBorderStyle = 'None'
+$owner.StartPosition = 'CenterScreen'
+$owner.Size = New-Object System.Drawing.Size(1, 1)
+$owner.Opacity = 0
+$owner.Show()
+[U32]::ForceForeground($owner.Handle)
+$owner.Activate()
+$dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+$dlg.Description = 'Choose the folder where SaveZone saves downloads'
+$dlg.ShowNewFolderButton = $true
+$start = $env:SAVEZONE_PICK_INITIAL
+if ($start -and (Test-Path -LiteralPath $start)) { $dlg.SelectedPath = $start }
+if ($dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }
+$owner.Close()
+$owner.Dispose()
+"""
+
+_TK_PICKER_PY = (
+    "import os,sys\n"
+    "import tkinter as tk\n"
+    "from tkinter import filedialog\n"
+    "r=tk.Tk(); r.withdraw(); r.attributes('-topmost',True)\n"
+    "p=filedialog.askdirectory(initialdir=os.environ.get('SAVEZONE_PICK_INITIAL') or None, mustexist=False)\n"
+    "sys.stdout.buffer.write((p or '').encode('utf-8'))\n"
+)
+
+
+def folder_picker_command() -> list[str] | None:
+    override = os.environ.get("SAVEZONE_PICKER_CMD")
+    if override:
+        try:
+            cmd = json.loads(override)
+            if isinstance(cmd, list) and all(isinstance(x, str) for x in cmd):
+                return cmd
+        except ValueError:
+            return None
+    if os.name == "nt":
+        encoded = base64.b64encode(_WIN_PICKER_PS.encode("utf-16-le")).decode("ascii")
+        return [
+            "powershell.exe", "-NoLogo", "-NoProfile", "-STA",
+            "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded,
+        ]
+    return [sys.executable, "-c", _TK_PICKER_PY]
+
+
+def run_folder_picker(initial: str) -> tuple[str, str]:
+    """Return (state, value): chosen|cancelled|unavailable|busy."""
+    cmd = folder_picker_command()
+    if not cmd:
+        return "unavailable", "No folder dialog is available"
+    if not _picker_lock.acquire(blocking=False):
+        return "busy", "A folder window is already open"
+    try:
+        env = {**os.environ, "SAVEZONE_PICK_INITIAL": initial}
+        kwargs: dict = {}
+        if os.name == "nt":
+            kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+        try:
+            proc = subprocess.run(
+                cmd, capture_output=True, timeout=900, env=env, **kwargs
+            )
+        except subprocess.TimeoutExpired:
+            return "cancelled", ""
+        except OSError as exc:
+            return "unavailable", str(exc)
+        out = proc.stdout.decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0 and not out:
+            err = proc.stderr.decode("utf-8", errors="replace").strip()
+            return "unavailable", err[-300:] or "The folder window could not open"
+        out = out.splitlines()[-1].strip() if out else ""
+        return ("chosen", out) if out else ("cancelled", "")
+    finally:
+        _picker_lock.release()
+
+
+@app.post("/settings/pick_folder")
+def pick_folder(x_savezone_auth: str | None = Header(default=None)):
+    require_auth(x_savezone_auth)
+    state, value = run_folder_picker(str(SAVE_PATH))
+    if state != "chosen":
+        return {"status": state, "message": value, "save_path": str(SAVE_PATH)}
+    try:
+        chosen = resolve_save_path(value)
+        chosen.mkdir(parents=True, exist_ok=True)
+        if not chosen.is_dir():
+            return {"status": "error", "message": "Not a folder", "save_path": str(SAVE_PATH)}
+        set_save_path_internal(chosen)
+        return {"status": "ok", "save_path": str(chosen)}
+    except Exception as exc:
+        return {"status": "error", "message": f"Invalid folder: {exc}", "save_path": str(SAVE_PATH)}
+
+
+@app.get("/settings/subtitles")
+async def get_subtitles_setting(x_savezone_auth: str | None = Header(default=None)):
+    require_auth(x_savezone_auth)
+    return get_subtitle_settings()
+
+
+@app.post("/settings/subtitles")
+async def set_subtitles_setting(
+    body: SubtitleSettingsRequest, x_savezone_auth: str | None = Header(default=None)
+):
+    require_auth(x_savezone_auth)
+    update: dict = {}
+    if body.enabled is not None:
+        update["subtitles_enabled"] = bool(body.enabled)
+    if body.langs is not None:
+        langs = parse_langs(body.langs)
+        if not langs:
+            raise HTTPException(status_code=400, detail="Use language codes such as ar,en")
+        update["subtitle_langs"] = ",".join(langs)
+    if update:
+        write_settings(update)
+    return {"status": "ok", **get_subtitle_settings()}
+
+
+_subtitle_cache: dict[str, dict] = {}
+_subtitle_cache_lock = threading.Lock()
+
+
+def fetch_subtitle_json(url: str) -> dict:
+    if not url.startswith("https://"):
+        raise ValueError("Unsupported caption URL")
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def pick_caption_track(info: dict, langs: list[str]) -> tuple[dict | None, str, bool]:
+    """Choose the best json3 track. Manual captions beat automatic ones."""
+    manual = info.get("subtitles") or {}
+    auto = info.get("automatic_captions") or {}
+    for lang in langs:
+        for source, is_auto in ((manual, False), (auto, True)):
+            keys = [k for k in source if k == lang or k.startswith(lang + "-")]
+            keys.sort(key=lambda k: (k != lang, "-orig" not in k, len(k)))
+            for key in keys:
+                for fmt in source[key] or []:
+                    if fmt.get("ext") == "json3" and fmt.get("url"):
+                        return fmt, key, is_auto
+    return None, "", False
+
+
+def parse_json3_cues(data: dict) -> list[dict]:
+    cues: list[dict] = []
+    for ev in data.get("events") or []:
+        segs = ev.get("segs")
+        if not segs:
+            continue
+        text = "".join(str(seg.get("utf8", "")) for seg in segs)
+        text = " ".join(text.split())
+        if not text:
+            continue
+        start = float(ev.get("tStartMs", 0)) / 1000.0
+        dur = float(ev.get("dDurationMs", 0)) / 1000.0
+        cues.append({"start": round(start, 3), "end": round(start + max(dur, 0.5), 3), "text": text})
+    cues.sort(key=lambda c: c["start"])
+    for i in range(len(cues) - 1):  # no overlap, so the player shows one line
+        if cues[i]["end"] > cues[i + 1]["start"]:
+            cues[i]["end"] = cues[i + 1]["start"]
+    return [c for c in cues if c["end"] > c["start"]]
+
+
+@app.get("/subtitles/{video_id}")
+def get_subtitles(
+    video_id: str,
+    lang: str = "",
+    x_savezone_auth: str | None = Header(default=None),
+):
+    require_auth(x_savezone_auth)
+    video_id = sanitize_video_id(video_id)
+    langs = parse_langs(lang) or parse_langs(get_subtitle_settings()["langs"])
+    cache_key = f"{video_id}:{','.join(langs)}"
+    with _subtitle_cache_lock:
+        cached = _subtitle_cache.get(cache_key)
+    if cached:
+        return cached
+    try:
+        with yt_dlp.YoutubeDL(get_ydl_common_opts()) as ydl:  # type: ignore[arg-type]
+            info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+        track, key, is_auto = pick_caption_track(info, langs)
+        if track is None:
+            available = sorted(set((info.get("subtitles") or {}).keys()) | set(
+                k for k in (info.get("automatic_captions") or {}) if k.endswith("-orig")))
+            raise HTTPException(
+                status_code=404,
+                detail="No captions in: " + ", ".join(langs)
+                + ((". Available: " + ", ".join(available[:8])) if available else ""),
+            )
+        cues = parse_json3_cues(fetch_subtitle_json(track["url"]))
+        if not cues:
+            raise HTTPException(status_code=404, detail="The caption track is empty")
+        result = {"lang": key, "auto": is_auto, "cues": cues}
+        with _subtitle_cache_lock:
+            if len(_subtitle_cache) > 20:
+                _subtitle_cache.clear()
+            _subtitle_cache[cache_key] = result
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Caption lookup failed for %s: %s", video_id, exc)
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/check_file_exists")
 async def check_file_exists(
     filename: str, x_savezone_auth: str | None = Header(default=None)
@@ -674,6 +1279,7 @@ def begin_download_entry(
     safe_filename: str | None,
     output_dir: Path | None = None,
     batch_id: str | None = None,
+    source_url: str | None = None,
 ) -> tuple[str, bool]:
     """Register a download in ACTIVE_DOWNLOADS (with _old rename if the
     target file already exists). Returns (dl_id, renamed_old)."""
@@ -706,9 +1312,16 @@ def begin_download_entry(
                         )
 
     is_merged = ("+" in format_id or "bestaudio" in format_id) if format_id else False
+    if safe_filename:
+        default_name = safe_filename
+    elif source_url:
+        base = urlsplit(source_url).path.rstrip("/").rsplit("/", 1)[-1] or "Download"
+        default_name = f"Link_{base}"[:120]
+    else:
+        default_name = f"YouTube_Video_{video_id}"
     dl_entry = {
         "id": dl_id,
-        "name": safe_filename or f"YouTube_Video_{video_id}",
+        "name": default_name,
         "percent": 0,
         "received": 0,
         "totalBytes": 0,
@@ -722,6 +1335,7 @@ def begin_download_entry(
         "req_video_id": video_id,
         "req_format_id": format_id,
         "req_filename": safe_filename,
+        "req_source_url": source_url,
         "is_merged": is_merged,
         "phase": None,
         "_stream_count": 1,
@@ -759,6 +1373,7 @@ def run_single_download(
     format_id: str | None,
     safe_filename: str | None,
     output_dir: Path | None = None,
+    source_url: str | None = None,
 ) -> str:
     """Download one video synchronously (blocks the calling thread).
 
@@ -768,6 +1383,11 @@ def run_single_download(
     """
     out_dir = output_dir or SAVE_PATH
     progress_hook, postprocessor_hook = make_download_hooks(dl_id)
+    # YouTube downloads target the watch URL; any-link downloads target the
+    # pasted URL. The itag-18 fallback is YouTube-only — generic sites get
+    # "best" as the fallback instead.
+    target_url = source_url or f"https://www.youtube.com/watch?v={video_id}"
+    fallback_fmt = "best" if source_url else "18"
 
     # Try the user's requested format first (works again with current
     # yt-dlp). If YouTube tightens access again (the PO-token arms race),
@@ -787,9 +1407,9 @@ def run_single_download(
     )
     mode = "audio" if is_audio_request else "video"
 
-    def build_opts(fmt: str) -> dict:
+    def build_opts(fmt: str, with_subs: bool = True) -> dict:
         opts = {
-            **get_ydl_common_opts(pin_android=(fmt == "18")),
+            **get_ydl_common_opts(pin_android=(fmt == "18" and not source_url)),
             "format": fmt,
             "outtmpl": str(out_dir / "%(title)s.%(ext)s"),
             "quiet": True,
@@ -800,8 +1420,12 @@ def run_single_download(
         if safe_filename:
             base, _ext = os.path.splitext(safe_filename)
             opts["outtmpl"] = str(out_dir / f"{base}.%(ext)s")
-        # Only the fallback path needs audio extraction.
-        if fmt == "18" and mode == "audio":
+        if source_url:
+            # Link downloads: refuse adult media at extraction time too, so a
+            # mirror or a redirect that slips past the URL check still fails.
+            opts["match_filter"] = adult_match_filter
+        # Only the YouTube fallback path needs audio extraction.
+        if fmt == "18" and mode == "audio" and not source_url:
             opts["postprocessors"] = [
                 {
                     "key": "FFmpegExtractAudio",
@@ -809,26 +1433,47 @@ def run_single_download(
                     "preferredquality": "0",
                 }
             ]
+        sub_cfg = get_subtitle_settings()
+        if sub_cfg["enabled"] and with_subs:
+            # Sidecar .srt files next to the download. A failed caption fetch
+            # makes yt-dlp raise, so the loop below retries without subtitles.
+            opts.update(
+                writesubtitles=True,
+                writeautomaticsub=True,
+                subtitleslangs=sub_cfg["langs"].split(","),
+                subtitlesformat="srt/vtt/best",
+            )
+            opts["postprocessors"] = list(opts.get("postprocessors", [])) + [
+                {"key": "FFmpegSubtitlesConvertor", "format": "srt", "when": "before_dl"}
+            ]
         return opts
 
     try:
         last_error: Exception | None = None
-        for fmt in (format_id or "best", "18"):
-            try:
-                with yt_dlp.YoutubeDL(build_opts(fmt)) as ydl:  # type: ignore[arg-type]
-                    ydl.download(
-                        [f"https://www.youtube.com/watch?v={video_id}"]
-                    )
-                last_error = None
+        subs_on = get_subtitle_settings()["enabled"]
+        for fmt in (format_id or "best", fallback_fmt):
+            for with_subs in ((True, False) if subs_on else (False,)):
+                try:
+                    with yt_dlp.YoutubeDL(build_opts(fmt, with_subs)) as ydl:  # type: ignore[arg-type]
+                        ydl.download([target_url])
+                    last_error = None
+                    break
+                except ValueError:
+                    raise  # user halted — do not retry
+                except Exception as exc:
+                    if ADULT_BLOCKED in str(exc):
+                        raise  # blocked on purpose — retrying cannot help
+                    last_error = exc
+                    with _downloads_lock:
+                        entry = ACTIVE_DOWNLOADS.get(dl_id)
+                        if entry is not None:
+                            entry["phase"] = (
+                                "Subtitles unavailable — saving without them..."
+                                if with_subs and subs_on
+                                else "Format unavailable — falling back..."
+                            )
+            if last_error is None:
                 break
-            except ValueError:
-                raise  # user halted — do not retry
-            except Exception as exc:
-                last_error = exc
-                with _downloads_lock:
-                    entry = ACTIVE_DOWNLOADS.get(dl_id)
-                    if entry is not None:
-                        entry["phase"] = "Format unavailable — falling back..."
         if last_error is not None:
             raise last_error
 
@@ -874,14 +1519,14 @@ def run_single_download(
                 ACTIVE_DOWNLOADS[dl_id].update(
                     {
                         "state": "error",
-                        "error": str(exc),
+                        "error": public_download_error(exc),
                         "completedTime": time.time(),
                     }
                 )
     except Exception as exc:
         with _downloads_lock:
             ACTIVE_DOWNLOADS[dl_id].update(
-                {"state": "error", "error": str(exc), "completedTime": time.time()}
+                {"state": "error", "error": public_download_error(exc), "completedTime": time.time()}
             )
     finally:
         with _downloads_lock:
@@ -901,6 +1546,70 @@ def run_single_download(
 
     with _downloads_lock:
         return ACTIVE_DOWNLOADS.get(dl_id, {}).get("state", "error")
+
+
+@app.get("/link/formats")
+def get_link_formats(
+    url: str, x_savezone_auth: str | None = Header(default=None)
+):
+    """Format listing for any yt-dlp-supported link (not only YouTube)."""
+    require_auth(x_savezone_auth)
+    url = sanitize_link_url(url)
+    ensure_link_allowed(url)
+    url = resolve_link_url(url)
+    ensure_link_allowed(url)
+
+    try:
+        info = extract_link_info(url)
+    except Exception as exc:
+        detail = re.sub(r"^ERROR:\s*", "", str(exc)).strip() or "Could not read this link"
+        raise HTTPException(status_code=400, detail=detail[:400])
+
+    if is_adult_result(info):
+        raise HTTPException(status_code=403, detail=ADULT_BLOCKED)
+
+    if info is None:
+        raise HTTPException(status_code=400, detail="Could not read this link")
+    if info.get("_type") == "playlist":
+        raise HTTPException(
+            status_code=400,
+            detail="This link is a playlist, which the link downloader does not support yet",
+        )
+
+    result = collect_and_dedupe_formats(info)
+    result["title"] = info.get("title") or "Media"
+    result["extractor"] = info.get("extractor_key") or info.get("extractor")
+    result["duration"] = info.get("duration")
+    result["thumbnail"] = info.get("thumbnail")
+    result["webpage_url"] = info.get("webpage_url") or url
+    return result
+
+
+@app.get("/link/start")
+async def start_link_download(
+    url: str,
+    format_id: str | None = None,
+    filename: str | None = None,
+    x_savezone_auth: str | None = Header(default=None),
+):
+    """Start a download for any yt-dlp-supported link."""
+    require_auth(x_savezone_auth)
+    url = sanitize_link_url(url)
+    ensure_link_allowed(url)
+    url = resolve_link_url(url)
+    ensure_link_allowed(url)
+    safe_filename = ensure_basename_filename(filename) if filename else None
+
+    key = link_key_for_url(url)
+    dl_id, renamed_old = begin_download_entry(
+        key, format_id, safe_filename, source_url=url
+    )
+
+    def download_task() -> None:
+        run_single_download(dl_id, key, format_id, safe_filename, source_url=url)
+
+    threading.Thread(target=download_task, daemon=True).start()
+    return {"status": "downloading", "download_id": dl_id, "renamed_old": renamed_old}
 
 
 @app.get("/start_download/{video_id}")
@@ -932,7 +1641,10 @@ def sanitize_playlist_id(playlist_id: str) -> str:
 def sanitize_dir_name(name: str) -> str:
     clean = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", (name or "").strip())
     clean = re.sub(r"\s+", " ", clean).strip(" .")
-    return (clean or "Playlist")[:80]
+    clean = (clean or "Playlist")[:80].rstrip(" .")
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", clean):
+        clean = "_" + clean
+    return clean
 
 
 def extract_playlist_entries(
@@ -1315,8 +2027,13 @@ async def resume_download(
         if download["req_filename"]:
             base, _ext = os.path.splitext(download["req_filename"])
             outtmpl = f"{base}.%(ext)s"
+        source_url = download.get("req_source_url")
+        target_url = (
+            source_url
+            or f"https://www.youtube.com/watch?v={download['req_video_id']}"
+        )
         ydl_opts = {
-            **get_ydl_common_opts(pin_android=(fmt == "18")),
+            **get_ydl_common_opts(pin_android=(fmt == "18" and not source_url)),
             "format": fmt,
             "outtmpl": str(SAVE_PATH / outtmpl),
             "progress_hooks": [progress_hook],
@@ -1326,9 +2043,7 @@ async def resume_download(
 
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:  # type: ignore[arg-type]
-                ydl.download(
-                    [f"https://www.youtube.com/watch?v={download['req_video_id']}"]
-                )
+                ydl.download([target_url])
 
             with _downloads_lock:
                 should_finalize = ACTIVE_DOWNLOADS.get(dl_id, {}).get("action") not in [
@@ -1365,14 +2080,14 @@ async def resume_download(
                     ACTIVE_DOWNLOADS[dl_id].update(
                         {
                             "state": "error",
-                            "error": str(exc),
+                            "error": public_download_error(exc),
                             "completedTime": time.time(),
                         }
                     )
         except Exception as exc:
             with _downloads_lock:
                 ACTIVE_DOWNLOADS[dl_id].update(
-                    {"state": "error", "error": str(exc), "completedTime": time.time()}
+                    {"state": "error", "error": public_download_error(exc), "completedTime": time.time()}
                 )
         finally:
             with _downloads_lock:
@@ -1418,7 +2133,7 @@ async def cancel_download(
     return {"status": "success"}
 
 
-def select_audio_format(info: dict, format_id: str | None) -> tuple[dict | None, list]:
+def select_audio_format(info: dict, format_id: str | None, audio_lang: str | None = None) -> tuple[dict | None, list]:
     """Pick the playback format from extracted info.
 
     Returns (chosen, ordered_formats). YouTube serves DASH itags (m4a and
@@ -1439,7 +2154,12 @@ def select_audio_format(info: dict, format_id: str | None) -> tuple[dict | None,
             "ext": fmt.get("ext"),
             "abr": fmt.get("abr", 0) or fmt.get("tbr", 0),
             "url": fmt.get("url"),
+            "language": fmt.get("language"),
+            "http_headers": fmt.get("http_headers") or info.get("http_headers") or {},
         }
+        # Manifest-only and URL-less entries cannot be proxied as media files.
+        if not entry["url"] or fmt.get("protocol") in {"m3u8", "m3u8_native", "http_dash_segments"}:
+            continue
         has_audio = acodec not in (None, "none")
         has_video = vcodec not in (None, "none")
 
@@ -1459,7 +2179,7 @@ def select_audio_format(info: dict, format_id: str | None) -> tuple[dict | None,
 
     webm = [f for f in audio_formats if f.get("ext") == "webm"]
     ranked = webm if webm else list(audio_formats)
-    ordered_formats = ranked + [f for f in audio_formats if f.get("ext") != "webm"]
+    ordered_formats = webm + [f for f in audio_formats if f.get("ext") != "webm"]
     chosen = None
 
     if format_id and format_id != "null":
@@ -1473,9 +2193,70 @@ def select_audio_format(info: dict, format_id: str | None) -> tuple[dict | None,
                 # always fall back to the reliable progressive source.
                 chosen = None
 
+    if not chosen and audio_lang:
+        # Dubbed audio: pick the best playable audio-only track in the
+        # requested language. Progressive formats never carry dubs.
+        lang_matches = [f for f in ranked if (f.get("language") or "") == audio_lang]
+        if lang_matches:
+            chosen = lang_matches[0]
+
     if not chosen:
         chosen = progressive[0] if progressive else (ranked[0] if ranked else None)
     return chosen, ordered_formats
+
+
+def list_audio_languages(audio_formats: list) -> list:
+    """Distinct playable audio languages, best format each, original first."""
+    best: dict[str, dict] = {}
+    for fmt in audio_formats:
+        code = fmt.get("language") or ""
+        if code not in best or (fmt.get("abr") or 0) > (best[code].get("abr") or 0):
+            best[code] = {
+                "code": code or None,
+                "format_id": fmt.get("format_id"),
+                "abr": round(fmt.get("abr") or 0),
+            }
+    return sorted(best.values(), key=lambda item: (item["code"] is not None, item["code"] or ""))
+
+
+def _is_format_selection_error(exc: Exception) -> bool:
+    """True when yt-dlp failed while choosing a format, not reading the video."""
+    message = str(exc).lower()
+    return (
+        "requested format is not available" in message
+        or "requested format not available" in message
+        or "no video formats found" in message
+    )
+
+
+def _extract_info_for_stream(video_id: str) -> dict:
+    """Extract the metadata playback picks its format from.
+
+    Playback chooses its own format from ``info["formats"]`` (select_audio_format),
+    so yt-dlp must not select one: with a pinned android client some videos offer
+    only formats the default selector rejects, and yt-dlp then fails the whole
+    extraction with "Requested format is not available" before the format list is
+    ever seen. Asking for every format removes that failure; if a video still
+    trips format selection, the second attempt drops the client pinning.
+    """
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    last_error: Exception | None = None
+    for pin_android in (True, False):
+        opts = get_ydl_common_opts(pin_android=pin_android)
+        opts["format"] = "all"
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:  # type: ignore[arg-type]
+                return ydl.extract_info(url, download=False)
+        except Exception as exc:  # noqa: BLE001 - re-raised unless it is a format error
+            last_error = exc
+            if not _is_format_selection_error(exc):
+                raise
+            logging.getLogger("uvicorn.error").warning(
+                "Format selection failed for %s (pin_android=%s), retrying: %s",
+                video_id, pin_android, str(exc)[:200],
+            )
+    assert last_error is not None
+    raise last_error
 
 
 def resolve_stream_url(video_id: str, format_id: str | None) -> dict:
@@ -1490,10 +2271,7 @@ def resolve_stream_url(video_id: str, format_id: str | None) -> dict:
         if cached and cached["expires"] > now:
             return cached
 
-    with yt_dlp.YoutubeDL(get_ydl_common_opts(pin_android=True)) as ydl:  # type: ignore[arg-type]
-        info = ydl.extract_info(
-            f"https://www.youtube.com/watch?v={video_id}", download=False
-        )
+    info = _extract_info_for_stream(video_id)
     chosen, _ = select_audio_format(info, format_id)
     if not chosen:
         raise HTTPException(
@@ -1501,6 +2279,7 @@ def resolve_stream_url(video_id: str, format_id: str | None) -> dict:
         )
     entry = {
         "url": chosen["url"],
+        "http_headers": chosen.get("http_headers", {}),
         "ext": chosen["ext"],
         "format_id": chosen["format_id"],
         "expires": now + STREAM_URL_TTL_SECONDS,
@@ -1510,22 +2289,38 @@ def resolve_stream_url(video_id: str, format_id: str | None) -> dict:
     return entry
 
 
+def _relay_upstream(upstream, chunk_size: int = 65536):
+    """Relay the CDN response to the browser and close it when the browser stops.
+
+    Starlette closes this generator when the client disconnects (tab closed,
+    element destroyed, seek, page reload), so the engine stops pulling from the
+    CDN as soon as nothing is listening; the stream is request-scoped and is
+    never left running behind a new player.
+    """
+    try:
+        while True:
+            chunk = upstream.read(chunk_size)
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        upstream.close()
+
+
 @app.get("/stream/{video_id}")
-async def get_stream(
+def get_stream(
     request: Request,
     video_id: str,
     format_id: str | None = None,
+    audio_lang: str | None = None,
     x_savezone_auth: str | None = Header(default=None),
 ):
     require_auth(x_savezone_auth)
     video_id = sanitize_video_id(video_id)
 
     try:
-        with yt_dlp.YoutubeDL(get_ydl_common_opts(pin_android=True)) as ydl:  # type: ignore[arg-type]
-            info = ydl.extract_info(
-                f"https://www.youtube.com/watch?v={video_id}", download=False
-            )
-        chosen, ordered_formats = select_audio_format(info, format_id)
+        info = _extract_info_for_stream(video_id)
+        chosen, ordered_formats = select_audio_format(info, format_id, audio_lang)
         if not chosen:
             raise HTTPException(
                 status_code=400, detail="No audio format found for this video"
@@ -1533,6 +2328,7 @@ async def get_stream(
 
         entry = {
             "url": chosen["url"],
+            "http_headers": chosen.get("http_headers", {}),
             "ext": chosen["ext"],
             "format_id": chosen["format_id"],
             "expires": time.time() + STREAM_URL_TTL_SECONDS,
@@ -1557,13 +2353,15 @@ async def get_stream(
             "artist": info.get("uploader", "YouTube"),
             "duration": info.get("duration", 0),
             "bitrate": chosen["abr"],
-            "formats": ordered_formats,
+            "formats": [{k: v for k, v in fmt.items() if k != "http_headers"} for fmt in ordered_formats],
             "current_format_id": chosen["format_id"],
+            "audio_languages": list_audio_languages(ordered_formats),
         }
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        logging.getLogger("uvicorn.error").warning("Stream extraction failed for %s: %s", video_id, exc)
+        raise HTTPException(status_code=400, detail=public_download_error(exc))
 
 
 def require_media_auth(request: Request, x_savezone_auth: str | None) -> None:
@@ -1598,7 +2396,10 @@ def proxy_audio(
 
     resolved = resolve_stream_url(video_id, format_id)
 
-    upstream_headers = {"User-Agent": "Mozilla/5.0"}
+    upstream_headers = {"User-Agent": "Mozilla/5.0", **resolved.get("http_headers", {})}
+    # Do not forward a browser Origin or the local engine auth token to a CDN.
+    upstream_headers = {key: value for key, value in upstream_headers.items()
+                        if key.lower() not in {"origin", "host", "x-savezone-auth", "range"}}
     client_range = request.headers.get("range")
     if client_range:
         upstream_headers["Range"] = client_range
@@ -1609,6 +2410,7 @@ def proxy_audio(
             timeout=15,
         )
     except Exception as exc:
+        logging.getLogger("uvicorn.error").warning("Media upstream failed for %s: %s", video_id, type(exc).__name__ + ": " + str(exc))
         raise HTTPException(status_code=502, detail=f"Upstream fetch failed: {exc}")
 
     default_ct = "audio/webm" if resolved["ext"] == "webm" else "audio/mp4"
@@ -1620,18 +2422,8 @@ def proxy_audio(
         if value:
             resp_headers[header] = value
 
-    def stream_upstream():
-        try:
-            while True:
-                chunk = upstream.read(65536)
-                if not chunk:
-                    break
-                yield chunk
-        finally:
-            upstream.close()
-
     return StreamingResponse(
-        stream_upstream(),
+        _relay_upstream(upstream),
         status_code=206 if upstream.status == 206 else 200,
         media_type=content_type,
         headers=resp_headers,
