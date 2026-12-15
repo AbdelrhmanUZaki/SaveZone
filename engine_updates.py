@@ -727,7 +727,17 @@ def check_and_update(force: bool = False) -> dict:
         # does not ask for another restart by itself: an engine that restarts
         # itself every hour to retry a bad release would keep cutting playback
         # for nothing. The button stays, so the retry is the user's call.
-        retry_after_failure = state.get("last_result") == "install_failed"
+        # Its failure state stays too: the hourly check must not reset it to
+        # "available", or install_retry_ready() would forget the six-hour wait
+        # and the popup would lose the reason.
+        same_failed = (state.get("last_result") == "install_failed"
+                       and state.get("pending_install") == latest)
+        if same_failed:
+            write_state(state)
+            return {
+                "status": "available", "current": current, "to": latest,
+                "ask_restart": False,
+            }
         state.update({
             "pending_install": latest,
             "pending_restart": True,
@@ -738,7 +748,7 @@ def check_and_update(force: bool = False) -> dict:
         log_event("update", f"yt-dlp {latest} is available; it installs when the engine restarts")
         return {
             "status": "available", "current": current, "to": latest,
-            "ask_restart": not retry_after_failure,
+            "ask_restart": not same_failed,
         }
 
 
