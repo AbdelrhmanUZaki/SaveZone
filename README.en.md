@@ -228,7 +228,7 @@ Three things leave this machine's disk or network footprint, all of them for You
 - **What:** a small pure-Python package (`yt-dlp-ejs`, a few hundred KB), installed with pip from PyPI.
 - **Why:** since late 2025 YouTube signs its stream URLs with a JavaScript challenge. Without the scripts that solve it, the clients that hand over audio-only formats answer with an empty list and playback ends as "no playable audio".
 - **Where:** PyPI, package `yt-dlp-ejs`, no other dependency is pulled in.
-- **Refuse it:** set `SAVEZONE_NO_CHALLENGE_SCRIPTS=1`, or `"challenge_scripts_download": false` in the engine's `settings.json`. Nothing is downloaded; the Diagnostics panel says challenge scripts are off and YouTube playback may fail.
+- **Refuse it:** set `SAVEZONE_NO_CHALLENGE_SCRIPTS=1`, or `"challenge_scripts_download": false` in the engine's `settings.json`. Nothing is downloaded; the Diagnostics panel says challenge scripts are off and YouTube playback may fail. When the scripts are allowed but the package is missing (a uv venv without pip, or a failed install), yt-dlp fetches the same scripts from GitHub once.
 
 ### 2. Deno 2.9.9, the JavaScript runtime
 

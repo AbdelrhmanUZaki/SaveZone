@@ -224,7 +224,7 @@ Changes to this build do not bump the number, and the branch that goes to the up
 تلات حاجات بس، كلها عشان يوتيوب، وكل واحدة تقدر ترفضها.
 
 1. **سكريبتات التحدي بتاعة يوتيوب (`yt-dlp-ejs`)**: باكدج صغير من PyPI بحجم مئات الكيلوبايتات. من غيرها يوتيوب مش بيدّي روابط صوت شغالة، والتشغيل بيقف على "no playable audio".
-   - ترفضها بـ `SAVEZONE_NO_CHALLENGE_SCRIPTS=1` أو `"challenge_scripts_download": false` في `settings.json`.
+   - ترفضها بـ `SAVEZONE_NO_CHALLENGE_SCRIPTS=1` أو `"challenge_scripts_download": false` في `settings.json`. لو التنزيل مسموح والباكدج مش متثبت (venv من غير pip، أو تثبيت فشل)، yt-dlp بينزّل نفس السكريبتات من GitHub مرة واحدة.
 2. **Deno 2.9.9 (مشغّل JavaScript)**: أرشيف حوالي 45 ميجا من `github.com/denoland/deno/releases/download/v2.9.9/`، بيتفك في مجلد حالة المحرك (`%LOCALAPPDATA%\SaveZone\js-runtime` على ويندوز). الـ sha256 مثبّت في `js_runtime.py`، وأي أرشيف مش مطابق بيترفض ومش بيتكتب حاجة.
    - ترفضه بـ `SAVEZONE_NO_JS_RUNTIME_DOWNLOAD=1` أو `"js_runtime_download": false`، والمحرك بيشتغل بأي مشغّل يلاقيه، واللوحة بتقول إن سكريبتات التحدي ممكن تفشل من غيره.
 3. **تحديث الداونلودر (yt-dlp)**: بيتنزّل بس لما الفحص يلاقي إصدار أحدث، وبيتثبّت في أول تشغيل للمحرك قبل ما أي عملية تحمّل yt-dlp تبدأ، مش وهو شغّال.

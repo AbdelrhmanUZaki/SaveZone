@@ -1253,9 +1253,13 @@ def get_ydl_common_opts(
     runtimes = js_runtime.js_runtimes_opts()
     if runtimes:
         opts["js_runtimes"] = runtimes
-    remote = js_runtime.remote_components_opts()
-    if remote:
-        opts["remote_components"] = remote
+    # remote_components makes yt-dlp fetch the scripts from GitHub when the
+    # local package is missing. That is the same download the switch refuses,
+    # so a refusal has to turn this path off too.
+    if engine_updates.challenge_scripts_enabled():
+        remote = js_runtime.remote_components_opts()
+        if remote:
+            opts["remote_components"] = remote
     return opts
 
 
@@ -1599,6 +1603,20 @@ def preflight_marker_path():
     return engine_updates.settings_dir() / "installing"
 
 
+def preflight_marker_is_stale(marker) -> bool:
+    """Is this install marker from a run that was killed?
+
+    An unreadable marker, one with no timestamp, or one older than the longest
+    possible install is not an install in progress.
+    """
+    try:
+        lines = marker.read_text(encoding="utf-8").splitlines()
+        taken_at = float(lines[1].strip()) if len(lines) > 1 else 0
+    except (OSError, ValueError, IndexError):
+        return True
+    return not taken_at or (time.time() - taken_at) > engine_updates.INSTALL_LOCK_STALE_SECONDS
+
+
 def watch_preflight_install() -> bool:
     """Close the yt-dlp routes while a pre-flight install is still running.
 
@@ -1610,12 +1628,7 @@ def watch_preflight_install() -> bool:
     marker = preflight_marker_path()
     if not marker.exists():
         return False
-    try:
-        body = marker.read_text(encoding="utf-8").strip()
-        taken_at = float(body.partition("\n")[2].strip() or 0)
-    except (OSError, ValueError):
-        taken_at = 0
-    if not taken_at or (time.time() - taken_at) > engine_updates.INSTALL_LOCK_STALE_SECONDS:
+    if preflight_marker_is_stale(marker):
         # A marker from a run that was killed is not an install in progress.
         try:
             marker.unlink()
@@ -1627,7 +1640,15 @@ def watch_preflight_install() -> bool:
     logger.info("An install is already running; yt-dlp routes are closed until it ends")
 
     def wait_for_it() -> None:
+        # The install can die after this watcher starts (Ctrl+C, Task Manager),
+        # and then nobody removes the marker. Age it out here too.
         while marker.exists():
+            if preflight_marker_is_stale(marker):
+                try:
+                    marker.unlink()
+                except OSError:
+                    pass
+                break
             time.sleep(1)
         _set_install_in_progress(False)
         logger.info("The install finished; yt-dlp routes are open again")
