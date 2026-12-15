@@ -98,6 +98,43 @@ vm.runInContext(source, vm.createContext({
      'the English README lists the shortcuts');
   ok(/Alt\+Shift\+P/.test(readmeAr) && /Alt\+Shift\+M/.test(readmeAr),
      'the Arabic README lists the shortcuts');
+  ok(/Alt\+Shift\+S/.test(readmeEn) && /Alt\+Shift\+S/.test(readmeAr),
+     'both READMEs list the settings shortcut');
+
+  // 6. Alt+Shift+S opens the popup on the settings panel. The storage stub
+  //    gets a real store first: the command sets a flag the popup consumes.
+  const stored = {};
+  chromeStub.storage.local.get = async (key) => (typeof key === 'string'
+    ? { [key]: stored[key] } : { ...stored });
+  chromeStub.storage.local.set = async (values) => { Object.assign(stored, values); };
+  chromeStub.storage.local.remove = async (key) => { delete stored[key]; };
+
+  ok(commands['open-settings']
+     && commands['open-settings'].suggested_key.default === 'Alt+Shift+S',
+     'settings is Alt+Shift+S');
+  let popupOpened = 0;
+  chromeStub.action.openPopup = async () => { popupOpened += 1; };
+  sent.length = 0;
+  await onCommand('open-settings');
+  ok(popupOpened === 1, 'the settings command opens the popup');
+  ok(stored.sz_open_settings === true, 'it leaves the open-settings flag');
+  ok(!sent.some((m) => m.message.type === 'SHORTCUT'),
+     'the settings command does not go to the tab');
+
+  // 7. Before Chrome 127 the popup cannot open from a command: a tab does.
+  const tabsCreated = [];
+  chromeStub.tabs.create = async (opts) => { tabsCreated.push(opts); };
+  chromeStub.runtime.getURL = (path) => 'chrome-extension://test/' + path;
+  chromeStub.action.openPopup = async () => { throw new Error('not allowed'); };
+  await onCommand('open-settings');
+  ok(tabsCreated.length === 1
+     && tabsCreated[0].url === 'chrome-extension://test/popup.html?open=settings',
+     'the fallback opens popup.html in a tab');
+
+  // 8. The popup consumes the request once.
+  const popupSrc = fs.readFileSync(path.join(root, 'popup.js'), 'utf8');
+  ok(/sz_open_settings/.test(popupSrc), 'the popup reads the flag');
+  ok(/location\.search/.test(popupSrc), 'the popup also accepts ?open=settings');
 
   if (process.exitCode) console.log('FAILED');
   else console.log(`ok ${pass} checks`);

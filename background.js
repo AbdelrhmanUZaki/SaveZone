@@ -897,15 +897,37 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // Keyboard shortcuts (#12): the browser names the command, the page runs the
 // same action its button does. A tab with no SaveZone content script just
 // fails quietly.
+const OPEN_SETTINGS_FLAG = 'sz_open_settings';
+
+async function openSaveZoneSettings() {
+  try {
+    await chrome.storage.local.set({ [OPEN_SETTINGS_FLAG]: true });
+  } catch (e) { /* the query fallback carries the request too */ }
+  try {
+    await chrome.action.openPopup();
+    return;
+  } catch (e) {
+    // Chrome before 127 cannot open the popup from a command.
+  }
+  try {
+    await chrome.tabs.create({
+      url: chrome.runtime.getURL('popup.html') + '?open=settings',
+    });
+  } catch (e) { /* nothing else to try */ }
+}
+
 if (chrome.commands && chrome.commands.onCommand) {
-  chrome.commands.onCommand.addListener((command) => {
-    chrome.tabs.query({ active: true, currentWindow: true })
-      .then((tabs) => {
-        const tab = tabs && tabs[0];
-        if (!tab || tab.id == null) return;
-        return chrome.tabs.sendMessage(tab.id, { type: 'SHORTCUT', command });
-      })
-      .catch(() => {});
+  chrome.commands.onCommand.addListener(async (command) => {
+    if (command === 'open-settings') {
+      await openSaveZoneSettings();
+      return;
+    }
+    try {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs && tabs[0];
+      if (!tab || tab.id == null) return;
+      await chrome.tabs.sendMessage(tab.id, { type: 'SHORTCUT', command });
+    } catch (e) { /* the active tab is not a SaveZone page */ }
   });
 }
 
