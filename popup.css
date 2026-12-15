@@ -97,6 +97,11 @@ body.expanded {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* The engine-offline label is long in Arabic and used to wrap to three
+     lines on top of the brand name in the 300px popup. Give it its own line. */
+  flex-wrap: wrap;
+  row-gap: 2px;
+  min-width: 0;
 }
 
 .logo-icon {
@@ -124,6 +129,11 @@ body.expanded {
   font-size: 9px;
   color: var(--text-muted);
   font-weight: 500;
+  flex: 1 1 100%;
+}
+
+.header-status .status-text {
+  white-space: nowrap;
 }
 
 .header-status .status-dot {
@@ -235,6 +245,15 @@ body.expanded {
   color: white;
 }
 
+@keyframes sz-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.setup-icon-btn.spinning svg {
+  animation: sz-spin 0.7s linear infinite;
+}
+
 /* ===== Manual Alert ===== */
 .manual-alert {
   display: flex;
@@ -253,6 +272,37 @@ body.expanded {
 }
 
 .manual-alert:hover { background: rgba(245, 158, 11, 0.12); }
+
+/* The engine-offline bar is not a notice you dismiss; it carries the fix. */
+.engine-offline-bar {
+  justify-content: flex-start;
+  cursor: default;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.engine-offline-bar:hover { background: rgba(245, 158, 11, 0.08); }
+.engine-offline-btn {
+  margin-left: auto;
+  background: rgba(245, 158, 11, 0.18);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.engine-offline-btn:hover { background: rgba(245, 158, 11, 0.28); }
+.engine-offline-link {
+  background: none;
+  border: none;
+  color: inherit;
+  opacity: 0.75;
+  font-size: 10px;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 2px 4px;
+}
 
 /* ===== Setup Guide ===== */
 .setup-guide {
@@ -693,6 +743,10 @@ body.expanded {
   background: linear-gradient(to right, var(--accent-primary) var(--vol-percent), rgba(255, 255, 255, 0.06) var(--vol-percent));
 }
 
+[dir="rtl"] .volume-slider-sm {
+  background: linear-gradient(to left, var(--accent-primary) var(--vol-percent), rgba(255, 255, 255, 0.06) var(--vol-percent));
+}
+
 .volume-slider-sm::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 10px;
@@ -761,6 +815,130 @@ body.expanded {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+.range-picker {
+  position: relative;
+  margin-bottom: 6px;
+}
+
+.range-btn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 6px 8px;
+  cursor: pointer;
+  transition: border-color var(--transition-fast);
+}
+
+.range-btn:hover { border-color: var(--accent-primary); }
+
+.range-btn .range-chevron { margin-left: auto; color: var(--text-muted); }
+
+.range-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.range-presets {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.range-presets button {
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: 9px;
+  font-weight: 500;
+  padding: 5px 4px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+}
+
+.range-presets button:hover { color: var(--text-primary); background: rgba(255, 255, 255, 0.04); }
+
+.range-presets button.active {
+  background: var(--accent-primary);
+  color: white;
+  font-weight: 600;
+}
+
+.range-custom {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.range-dates {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.range-date-label {
+  flex: 1;
+  font-size: 8px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.range-date-label input {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-size: 9px;
+  padding: 4px 5px;
+  outline: none;
+  width: 100%;
+  color-scheme: dark;
+}
+
+.range-date-label input:focus { border-color: var(--accent-primary); }
+
+.range-arrow {
+  color: var(--text-muted);
+  font-size: 10px;
+  padding-bottom: 5px;
+}
+
+.range-apply {
+  width: 100%;
+  background: var(--accent-primary);
+  border: none;
+  border-radius: var(--radius-sm);
+  color: white;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 6px;
+  cursor: pointer;
+  transition: opacity var(--transition-fast);
+}
+
+.range-apply:hover { opacity: 0.9; }
 
 .stats-grid {
   display: grid;
@@ -849,6 +1027,72 @@ body.expanded {
 .time-stats-row {
   display: flex;
   gap: 6px;
+}
+
+.weekly-chart {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  margin-top: 6px;
+}
+
+.weekly-chart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.weekly-chart-title {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.weekly-chart-total {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.weekly-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 44px;
+}
+
+.weekly-bar-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  gap: 2px;
+}
+
+.weekly-bar {
+  width: 100%;
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent-primary);
+  opacity: 0.85;
+  transition: height var(--transition-fast);
+}
+
+.weekly-bar.today { opacity: 1; }
+
+.weekly-bar.zero { background: var(--bg-elevated); opacity: 1; }
+
+.weekly-bar-day {
+  font-size: 7px;
+  color: var(--text-muted);
+  text-transform: uppercase;
 }
 
 .mini-stat {
@@ -1645,6 +1889,13 @@ body.expanded {
   font-weight: 500;
   text-decoration: none;
 }
+.footer-credits #engineVersionLabel {
+  /* The update note is a button inside this line. With the tiny inherited line
+     box it used to land on top of the version when it wrapped, so give the line
+     room and let the button take the next row when it does not fit. */
+  line-height: 1.7;
+}
+
 
 .footer-credits a:hover {
   color: var(--accent-primary);
@@ -1756,7 +2007,13 @@ body.expanded {
   transform: translateY(20px);
   opacity: 0;
   transition: all 0.4s var(--ease-out-expo);
-  white-space: nowrap;
+  /* Long messages (the Arabic engine-offline line, engine errors) used to run
+     off both edges of the 300px popup and get clipped. */
+  white-space: normal;
+  max-width: 272px;
+  text-align: center;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .toast.show {
@@ -1812,4 +2069,73 @@ body.expanded {
 .pl-quality-row.selected .pl-dot {
   border-color: var(--accent-primary);
   background: var(--accent-primary);
+}
+
+/* Any-link downloader card */
+.link-card {
+  margin: 8px 10px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+.link-card-title {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+.link-card-row {
+  display: flex;
+  gap: 6px;
+}
+.link-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+  font-size: 10px;
+}
+.link-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+}
+.link-fetch-btn {
+  background: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
+  color: #fff;
+  border-radius: var(--radius-sm);
+  padding: 5px 12px;
+  font-size: 10px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.link-fetch-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* ── RTL (Arabic) layout ─────────────────────────────── */
+[dir="rtl"] body {
+  text-align: right;
+}
+[dir="rtl"] .link-input,
+[dir="rtl"] #savePathInput,
+[dir="rtl"] input[type="date"] {
+  direction: ltr;
+  text-align: left;
+}
+[dir="rtl"] .status-text,
+[dir="rtl"] .setting-label,
+[dir="rtl"] .section-title,
+[dir="rtl"] .link-card-title,
+[dir="rtl"] .download-panel-title {
+  text-align: right;
+}
+[dir="rtl"] .toast-container {
+  left: auto;
+  right: 12px;
 }
