@@ -729,9 +729,17 @@ def check_and_update(force: bool = False) -> dict:
         # Its failure state stays too: the hourly check must not reset it to
         # "available", or install_retry_ready() would forget the six-hour wait
         # and the popup would lose the reason.
+        error = state.get("last_error")
+        failed_version = (
+            (error.get("version") if isinstance(error, dict) else None)
+            or state.get("pending_install")
+        )
         same_failed = (state.get("last_result") == "install_failed"
-                       and state.get("pending_install") == latest)
+                       and (failed_version is None or failed_version == latest))
         if same_failed:
+            # Keep the failure and its reason, but keep the button too: the
+            # user may retry, and the six-hour gate decides when that runs.
+            state["pending_install"] = latest
             write_state(state)
             return {
                 "status": "available", "current": current, "to": latest,
