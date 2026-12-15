@@ -894,6 +894,21 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 });
 
 
+// Keyboard shortcuts (#12): the browser names the command, the page runs the
+// same action its button does. A tab with no SaveZone content script just
+// fails quietly.
+if (chrome.commands && chrome.commands.onCommand) {
+  chrome.commands.onCommand.addListener((command) => {
+    chrome.tabs.query({ active: true, currentWindow: true })
+      .then((tabs) => {
+        const tab = tabs && tabs[0];
+        if (!tab || tab.id == null) return;
+        return chrome.tabs.sendMessage(tab.id, { type: 'SHORTCUT', command });
+      })
+      .catch(() => {});
+  });
+}
+
 // Bring the engine up as soon as the browser starts, so it is ready before the first video.
 chrome.runtime.onStartup.addListener(() => { ensureEngine().catch(() => {}); });
 chrome.runtime.onInstalled.addListener(() => { ensureEngine().catch(() => {}); });
