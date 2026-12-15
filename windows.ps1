@@ -15,7 +15,8 @@ $VenvDir = Join-Path $DataDir 'runtime'
 $Python = Join-Path $VenvDir 'Scripts\python.exe'
 $Requirements = Join-Path $Project 'requirements-windows.txt'
 $Stamp = Join-Path $VenvDir 'savezone-requirements.sha256'
-$Supervisor = Join-Path $Project 'windows_supervisor.py'
+$Engine = Join-Path $Project 'src\engine'
+$Supervisor = Join-Path $Engine 'windows_supervisor.py'
 $Startup = [Environment]::GetFolderPath('Startup')
 $Shortcut = Join-Path $Startup 'SaveZone Engine.lnk'
 $HiddenLauncher = Join-Path $Project 'hidden_launcher.vbs'
@@ -89,7 +90,7 @@ function Test-Runtime {
     try {
         Push-Location -LiteralPath $Project
         try {
-            & $Python -B (Join-Path $Project 'windows_check.py') --quick 2>$null | Out-Host
+            & $Python -B (Join-Path $Engine 'windows_check.py') --quick 2>$null | Out-Host
             return ($LASTEXITCODE -eq 0)
         } finally { Pop-Location }
     } catch { return $false }
@@ -132,7 +133,7 @@ function Setup-Runtime {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed. Check the network/proxy and the error above. Run SETUP_Windows.cmd again to retry.' }
     Push-Location -LiteralPath $Project
     try {
-        & $Python -B (Join-Path $Project 'windows_check.py')
+        & $Python -B (Join-Path $Engine 'windows_check.py')
         if ($LASTEXITCODE -ne 0) { throw 'Engine self-check failed. Read the error above.' }
         & $Python -B (Join-Path $Project 'tools\build_extension.py')
         if ($LASTEXITCODE -ne 0) { throw 'Could not build the extension folder.' }

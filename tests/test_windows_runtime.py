@@ -16,6 +16,7 @@ import time
 from fastapi.testclient import TestClient
 import pytest
 
+from tests.paths import ENGINE
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import server
@@ -45,7 +46,7 @@ def running_engine(tmp_path):
     env = os.environ.copy()
     env["XDG_CONFIG_HOME"] = str(tmp_path / "config")
     process = subprocess.Popen(
-        [sys.executable, "-B", str(ROOT / "windows_supervisor.py"), "run", "--state-dir", str(state), "--port", str(port)],
+        [sys.executable, "-B", str(ENGINE / "windows_supervisor.py"), "run", "--state-dir", str(state), "--port", str(port)],
         cwd=tmp_path, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     try:
@@ -69,7 +70,7 @@ def test_real_lifecycle_duplicate_and_safe_stop(tmp_path):
         initial = supervisor.read_json(state / "runtime.json")
         assert initial["engine_pid"] != process.pid
         duplicate = subprocess.run(
-            [sys.executable, str(ROOT / "windows_supervisor.py"), "run", "--state-dir", str(state), "--port", str(port)],
+            [sys.executable, str(ENGINE / "windows_supervisor.py"), "run", "--state-dir", str(state), "--port", str(port)],
             capture_output=True, text=True, timeout=5)
         assert duplicate.returncode == 2
         assert supervisor.health(port, initial["instance"])

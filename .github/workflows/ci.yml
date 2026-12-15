@@ -42,7 +42,7 @@ jobs:
         run: uv sync
 
       - name: Compile-check server
-        run: uv run python -m py_compile server.py
+        run: uv run python -m py_compile src/engine/server.py
 
       - name: Run tests
         run: uv run pytest

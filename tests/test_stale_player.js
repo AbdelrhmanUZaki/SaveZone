@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { root, extension } = require('./paths');
+const { root, extension, engine } = require('./paths');
 const src = fs.readFileSync(path.join(extension, 'content.js'), 'utf8');
 
 let pass = 0;
@@ -64,7 +64,7 @@ ok(/STREAM_NO_AUDIO: \{/.test(contentSrc), 'the page has words for a video with 
 ok(/INVALID_VIDEO_ID: \{/.test(contentSrc), 'and for a video id the engine will not accept');
 ok(/case 'STREAM_NO_AUDIO'/.test(popupSrc), 'the popup maps that code too');
 ok(/case 'INVALID_VIDEO_ID'/.test(popupSrc), 'and the id code');
-const serverSrc = fs.readFileSync(path.join(root, 'server.py'), 'utf8');
+const serverSrc = fs.readFileSync(path.join(engine, 'server.py'), 'utf8');
 ok(/detail=INVALID_VIDEO_ID/.test(serverSrc), 'the engine answers the id failure with a code');
 ok(/detail=code/.test(serverSrc) && /STREAM_NO_AUDIO_TRACK/.test(serverSrc), 'and the no-audio failure with a code');
 ok(/reason = f"\{STREAM_FAILED\}: \{reason\}"/.test(serverSrc), 'an unclassifiable stream failure still gets a code');

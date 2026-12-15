@@ -14,6 +14,8 @@ set -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$SCRIPT_DIR"
+ENGINE_DIR="$PROJECT_DIR/src/engine"
+export PYTHONPATH="$ENGINE_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
 # Prevent Python from writing __pycache__ directories
 export PYTHONDONTWRITEBYTECODE=1
@@ -280,7 +282,7 @@ preflight_install() {
     local py="$PROJECT_DIR/.venv/bin/python"
     [ -x "$py" ] || py="$PYTHON_BIN"
     [ -x "$py" ] || return 0
-    ( cd "$PROJECT_DIR" && "$py" -B preflight_install.py ) >> "$LOG_FILE" 2>&1 || true
+    ( cd "$PROJECT_DIR" && "$py" -B "$ENGINE_DIR/preflight_install.py" ) >> "$LOG_FILE" 2>&1 || true
 }
 
 start_server_once() {
@@ -296,7 +298,7 @@ start_server_once() {
 
     if [[ -x "$PROJECT_DIR/.venv/bin/python" ]]; then
         preflight_install
-        "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app \
+        "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app --app-dir "$ENGINE_DIR" \
             --host "$SERVER_HOST" \
             --port "$SERVER_PORT" \
             $access_log_flag \
@@ -304,7 +306,7 @@ start_server_once() {
     else
         if command -v uv >/dev/null 2>&1; then
             preflight_install
-            uv run --project "$PROJECT_DIR" uvicorn server:app \
+            uv run --project "$PROJECT_DIR" uvicorn server:app --app-dir "$ENGINE_DIR" \
                 --host "$SERVER_HOST" \
                 --port "$SERVER_PORT" \
                 $access_log_flag \
@@ -436,7 +438,7 @@ clear_alert() {
 restart_marker() {
     # Ask Python where the engine writes it: the launcher and the engine must
     # agree on one path, and platform_paths owns that answer.
-    "$PYTHON_BIN" -c "import sys; sys.path.insert(0, '$PROJECT_DIR'); import engine_restart, platform_paths; print(engine_restart.marker_path(platform_paths.state_dir()))" 2>/dev/null \
+    "$PYTHON_BIN" -c "import sys; sys.path.insert(0, '$ENGINE_DIR'); import engine_restart, platform_paths; print(engine_restart.marker_path(platform_paths.state_dir()))" 2>/dev/null \
         || echo "$PROJECT_DIR/engine.restart"
 }
 

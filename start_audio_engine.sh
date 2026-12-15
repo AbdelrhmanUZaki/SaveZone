@@ -6,6 +6,8 @@
 set -o pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ENGINE_DIR="$PROJECT_DIR/src/engine"
+export PYTHONPATH="$ENGINE_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
 # Prevent Python from creating __pycache__ (Chrome doesn't allow _ folders in extensions)
 export PYTHONDONTWRITEBYTECODE=1
@@ -564,4 +566,4 @@ echo ""
 
 # Run uvicorn directly - Ctrl+C kills everything naturally
 # Keep terminal output quiet by default (no per-request access logs).
-exec "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app --host 127.0.0.1 --port 18743 --no-access-log
+exec "$PROJECT_DIR/.venv/bin/python" -m uvicorn server:app --app-dir "$PROJECT_DIR/src/engine" --host 127.0.0.1 --port 18743 --no-access-log

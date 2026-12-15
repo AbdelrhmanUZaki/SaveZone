@@ -6,14 +6,14 @@ import sys
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from tests.paths import ENGINE, ROOT
 
 
 def host_call(message, env_extra=None):
     import os
     env = {**os.environ, **(env_extra or {})}
     raw = json.dumps(message).encode()
-    out = subprocess.run([sys.executable, "-B", str(ROOT / "native_host.py")],
+    out = subprocess.run([sys.executable, "-B", str(ENGINE / "native_host.py")],
                          input=struct.pack("<I", len(raw)) + raw, capture_output=True, env=env, timeout=30)
     (length,) = struct.unpack("<I", out.stdout[:4])
     return json.loads(out.stdout[4:4 + length])
@@ -61,12 +61,12 @@ def test_attribution_and_license_preserved():
 
 def test_supervisor_survives_pythonw_without_stdio(tmp_path):
     code = ("import sys,os; sys.stdout=None; sys.stderr=None; sys.path.insert(0,%r);"
-            "import windows_supervisor as s; print('ok'); sys.stdout.write('x')" % str(ROOT))
+            "import windows_supervisor as s; print('ok'); sys.stdout.write('x')" % str(ENGINE))
     # Re-import path: module-level guard must replace None stdio.
     code = ("import sys; sys.stdout=None; sys.stderr=None; sys.path.insert(0, %r)\n"
             "import windows_supervisor\n"
             "assert sys.stdout is not None and sys.stderr is not None\n"
-            "print('fine')\n" % str(ROOT))
+            "print('fine')\n" % str(ENGINE))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=30)
     assert out.returncode == 0, out.stderr
 

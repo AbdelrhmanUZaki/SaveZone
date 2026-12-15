@@ -13,7 +13,7 @@ import engine_updates
 import preflight_install
 import server
 
-ROOT = Path(server.__file__).resolve().parent
+from tests.paths import ENGINE, ROOT
 
 
 @pytest.fixture(autouse=True)
@@ -297,7 +297,7 @@ def test_no_ejs_thread_runs_during_a_lifespan(monkeypatch, tmp_path):
 
 
 def test_the_always_open_routes_are_consulted_by_the_middleware():
-    source = (ROOT / "server.py").read_text(encoding="utf-8")
+    source = (ENGINE / "server.py").read_text(encoding="utf-8")
     assert "ALWAYS_OPEN_ROUTES and any(" in source, "the middleware consults the registry"
 
 
