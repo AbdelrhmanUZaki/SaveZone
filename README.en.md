@@ -212,11 +212,15 @@ For anything security related, report it privately rather than in a public issue
 
 See [LICENSE](LICENSE) for details.
 
-## Version numbering
+## Updating
 
-The version is 1.1.0, and it stays 1.1.0.
+The version is 1.2.0. The popup tells you when a newer release exists, with these steps:
 
-Changes to this build do not bump the number, and the branch that goes to the upstream repository carries the same number, so the two are never out of step.
+- **Installed with git:** run `git pull` in the SaveZone folder, then open `chrome://extensions` and press Reload on SaveZone.
+- **Installed from a ZIP:** download the latest release ZIP, replace the SaveZone folder with the new one, then open `chrome://extensions` and press Reload (remove and load unpacked again if Chrome kept the old files).
+- **Chrome Web Store:** if SaveZone is published there, updates install by themselves.
+
+The check runs at most once a day through `api.github.com`. The engine updates itself separately; see the downloads section below.
 
 
 ## What SaveZone downloads by itself
