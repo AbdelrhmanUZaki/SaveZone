@@ -103,6 +103,28 @@ function release(tag) {
     ok(/AR:update_step_git/.test(arabic.steps[0]), 'the translator feeds the steps too');
   }
 
+  // 6. The popup shows the notice, and both languages have the copy.
+  {
+    const popupHtml = fs.readFileSync(path.join(root, 'popup.html'), 'utf8');
+    const popupJs = fs.readFileSync(path.join(root, 'popup.js'), 'utf8');
+    const i18nSrc = fs.readFileSync(path.join(root, 'i18n.js'), 'utf8');
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+    ok(manifest.version === '1.2.0', 'the manifest version is 1.2.0');
+    ok(/id="updateNotice"/.test(popupHtml), 'the popup has a place for the notice');
+    ok(/update_check\.js/.test(popupHtml), 'the popup loads the formatter');
+    ok(/GET_UPDATE_NOTICE/.test(popupJs), 'the popup asks the worker for the notice');
+    ok(/formatUpdateNotice/.test(popupJs), 'the popup formats the notice');
+
+    const i18nSandbox = { window: {} };
+    i18nSandbox.window = i18nSandbox;
+    vm.createContext(i18nSandbox);
+    vm.runInContext(i18nSrc, i18nSandbox, { filename: 'i18n.js' });
+    const { STR, AR } = i18nSandbox.SZ_I18N;
+    ['update_available', 'update_step_git', 'update_step_zip', 'update_step_store'].forEach((key) => {
+      ok(!!STR[key] && !!AR[key] && STR[key] !== AR[key], `${key} is translated`);
+    });
+  }
+
   if (process.exitCode) console.log('FAILED');
   else console.log(`ok ${pass} checks`);
 })();

@@ -88,7 +88,7 @@ API_AUTH_TOKEN = "savezone-local-2026"
 
 # One source for the engine version: /ping reports it and the tests compare it
 # with manifest.json, so a release bump is this line plus the two manifests.
-ENGINE_VERSION = "1.1.0"
+ENGINE_VERSION = "1.2.0"
 
 # Every engine process gets an identity, whichever launcher started it. The
 # popup needs it to tell "the engine restarted" from "the same process is

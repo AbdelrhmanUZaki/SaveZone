@@ -2061,7 +2061,44 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // The service worker checks GitHub at most once a day; this only renders
+  // what it has. Opening the popup does not add a request of its own.
+  async function loadUpdateNotice() {
+    const box = document.getElementById('updateNotice');
+    if (!box) return;
+    let notice = null;
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'GET_UPDATE_NOTICE' });
+      notice = response && response.notice;
+    } catch (e) {
+      return;
+    }
+    if (!notice || !notice.updateAvailable
+        || typeof globalThis.formatUpdateNotice !== 'function') {
+      box.style.display = 'none';
+      return;
+    }
+    const copy = globalThis.formatUpdateNotice(
+      notice, typeof szT === 'function' ? szT : undefined
+    );
+    const summary = document.getElementById('updateNoticeSummary');
+    const steps = document.getElementById('updateNoticeSteps');
+    if (!summary || !steps) return;
+    summary.textContent = copy.summary;
+    summary.addEventListener('click', () => {
+      try { chrome.tabs.create({ url: notice.url }); } catch (e) { /* best effort */ }
+    });
+    steps.textContent = '';
+    copy.steps.forEach((line) => {
+      const item = document.createElement('li');
+      item.textContent = line;
+      steps.appendChild(item);
+    });
+    box.style.display = 'block';
+  }
+
   refreshPopupState(false);
+  loadUpdateNotice();
 
   function fetchBackgroundSession() {
     chrome.runtime.sendMessage({ type: 'GET_CURRENT_AUDIO' }, (response) => {

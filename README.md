@@ -212,11 +212,15 @@
 
 شوف [LICENSE](LICENSE) للتفاصيل.
 
-## Version numbering
+## التحديث
 
-The version is 1.1.0, and it stays 1.1.0.
+النسخة 1.2.0. البوب أب بيقولك لما يكون فيه إصدار أحدث، ومعاه الخطوات دي:
 
-Changes to this build do not bump the number, and the branch that goes to the upstream repository carries the same number, so the two are never out of step.
+- **لو مثبتها بـ git:** شغّل `git pull` في فولدر SaveZone، وبعدين افتح `chrome://extensions` واضغط Reload على SaveZone.
+- **لو مثبتها من ZIP:** نزّل آخر إصدار، استبدل فولدر SaveZone بالجديد، وبعدين افتح `chrome://extensions` واضغط Reload (لو كروم حافظ الملفات القديمة، شيل الإضافة واعمل Load unpacked تاني).
+- **Chrome Web Store:** لو SaveZone اتنشرت هناك، التحديث بيتثبت لوحده.
+
+الفحص بيشتغل مرة واحدة في اليوم على الأكثر عن طريق `api.github.com`. المحرك بيحدّث نفسه لوحده؛ شوف قسم التنزيلات تحت.
 
 
 ## إيه اللي SaveZone بينزّله لوحده
