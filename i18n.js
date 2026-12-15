@@ -145,6 +145,9 @@
     stats: 'Stats',
     show_player: 'Show Player',
     download_av: 'Download Audio/Video',
+    // per-site auto-detect (#21)
+    autodetect_site: 'Detect downloads on this site',
+    autodetect_denied: 'SaveZone did not get permission to read this site, so auto-detect stays off.',
     // footer / dialog / setup
     enhanced_by: 'Enhanced by',
     based_on: 'Based on SaveZone by',
@@ -402,6 +405,8 @@
     stats: 'الإحصائيات',
     show_player: 'إظهار المشغل',
     download_av: 'تحميل صوت/فيديو',
+    autodetect_site: 'اكتشاف التحميلات في الموقع ده',
+    autodetect_denied: 'SaveZone ما خدش إذن قراءة الموقع ده، فالكشف التلقائي هيفضل مقفول.',
     enhanced_by: 'تطوير',
     based_on: 'مبني على SaveZone بواسطة',
     // 1.9.6

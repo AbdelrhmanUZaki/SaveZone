@@ -2204,6 +2204,62 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  // Per-site auto-detect (#21). YouTube already has its own flow, so the
+  // switch only applies to other sites.
+  const autodetectToggle = document.getElementById('autodetectToggle');
+  let autodetectOrigin = null;
+
+  async function refreshAutodetectToggle() {
+    if (!autodetectToggle || !globalThis.SaveZoneAutoDetect) return;
+    const input = autodetectToggle.querySelector('input');
+    let pageUrl = '';
+    try {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      pageUrl = (tabs && tabs[0] && tabs[0].url) || '';
+      autodetectOrigin = globalThis.SaveZoneAutoDetect.normalizeOrigin(pageUrl);
+    } catch (e) {
+      autodetectOrigin = null;
+    }
+    let host = '';
+    try { host = new URL(pageUrl).hostname; } catch (e) { host = ''; }
+    const isYouTube = /(^|\.)youtube\.com$/i.test(host);
+    if (!autodetectOrigin || isYouTube) {
+      input.checked = false;
+      input.disabled = true;
+      return;
+    }
+    input.disabled = false;
+    try {
+      const result = await chrome.runtime.sendMessage({ type: 'GET_AUTODETECT' });
+      const origins = (result && result.origins) || [];
+      input.checked = origins.includes(autodetectOrigin);
+    } catch (e) {
+      input.checked = false;
+    }
+  }
+
+  if (autodetectToggle) {
+    autodetectToggle.addEventListener('click', (e) => e.stopPropagation());
+    const autodetectInput = autodetectToggle.querySelector('input');
+    autodetectInput.addEventListener('change', async () => {
+      if (!autodetectOrigin) {
+        autodetectInput.checked = false;
+        return;
+      }
+      const wanted = autodetectInput.checked;
+      const result = await globalThis.SaveZoneAutoDetect.toggle(
+        autodetectOrigin, wanted, chrome
+      );
+      if (!result.ok) {
+        autodetectInput.checked = !wanted;
+        if (result.reason === 'denied') {
+          showToast(szT('autodetect_denied'), 'error', 4000);
+        }
+      }
+    });
+    refreshAutodetectToggle();
+  }
+
   // Download Panel Logic
   const downloadBtn = document.getElementById('downloadBtn');
   const downloadPanel = document.getElementById('downloadPanel');
