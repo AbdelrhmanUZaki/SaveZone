@@ -60,6 +60,7 @@
       "js": [
         "remote_audio.js",
         "player_support.js",
+        "playback_speed.js",
         "content.js"
       ],
       "run_at": "document_end"
