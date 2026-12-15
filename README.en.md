@@ -101,6 +101,7 @@ Offline/locked-down machines:
 - Example: set global OFF, then turn one tab ON to enable audio mode only in that tab
 - Use the download UI to fetch audio/video formats
 - Videos inside a playlist show a **"Download full playlist"** button — the kind (audio/video) follows the sub-tab you're on, videos download in order into their own folder, and closing the popup doesn't stop the batch
+- **Auto-detect on other sites:** open the popup on a page that is not YouTube, tick **Detect downloads on this site**, and accept Chrome's permission for that one site. It is off by default and works one site at a time; the detector reads the page URL and its media URLs, and shows a **Download with SaveZone** button when it finds one. Untick the box to stop it.
 
 ---
 

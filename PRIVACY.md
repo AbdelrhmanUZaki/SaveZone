@@ -1,6 +1,6 @@
 # SaveZone Privacy Policy
 
-Last updated: 12 December 2026
+Last updated: 15 December 2026
 
 SaveZone is a browser extension plus a local engine that runs on your own computer. This policy describes exactly what the extension and the engine do with information. It is written to be checked against the code: every claim below is something you can verify in this repository.
 
@@ -68,6 +68,7 @@ None of these requests carries anything about you: they are plain downloads from
 | Host access to `youtube.com`, `googlevideo.com` | Read video metadata and media streams for playback and download |
 | Host access to `127.0.0.1:18743`, `localhost:18743` | Talk to the local engine, which listens only on the loopback interface |
 | Optional host access, asked per site | When you paste a link to a site other than YouTube, the extension asks Chrome for permission to read cookies on that one site, at that moment. Declining costs you nothing except cookies on that site: the link still resolves and downloads, with no cookie file used or written for that run. SaveZone never asks for `all_urls`, and a permission you grant covers that one host until you remove it in Chrome's extension settings |
+| Auto-detect on an enabled site (optional, off by default) | On a site you tick in the popup and grant permission to, `detect.js` reads the page URL and its media URLs (`<video>`, `<audio>`, Open Graph and Twitter metadata, media links) to show one download button. It runs only on those origins and never on YouTube. The list of enabled origins stays in the extension's local storage; unticking the site removes the detector and the permission |
 
 The engine binds to `127.0.0.1` only. It is not reachable from your network or the internet, and it requires the request header the extension sends. Web pages cannot call it: the engine only answers requests whose origin is the extension itself or youtube.com.
 
