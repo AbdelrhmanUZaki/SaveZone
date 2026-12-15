@@ -1253,9 +1253,13 @@ def get_ydl_common_opts(
     runtimes = js_runtime.js_runtimes_opts()
     if runtimes:
         opts["js_runtimes"] = runtimes
-    remote = js_runtime.remote_components_opts()
-    if remote:
-        opts["remote_components"] = remote
+    # remote_components makes yt-dlp fetch the scripts from GitHub when the
+    # local package is missing. That is the same download the switch refuses,
+    # so a refusal has to turn this path off too.
+    if engine_updates.challenge_scripts_enabled():
+        remote = js_runtime.remote_components_opts()
+        if remote:
+            opts["remote_components"] = remote
     return opts
 
 
