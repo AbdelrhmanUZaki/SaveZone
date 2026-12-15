@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -159,6 +160,28 @@ def test_a_stale_marker_does_not_close_the_routes(settings, monkeypatch, tmp_pat
     assert server.watch_preflight_install() is False, "a marker from a killed run is ignored"
     assert server.install_in_progress() is False
     assert not marker.exists(), "and cleaned up"
+
+
+def test_stale_marker_is_ignored_and_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(server.engine_updates, "settings_dir", lambda: tmp_path)
+    marker = tmp_path / "installing"
+    marker.write_text("2026.12.6\n1", encoding="utf-8")   # 1970: stale
+    assert server.watch_preflight_install() is False
+    assert not marker.exists()
+
+
+def test_watcher_clears_a_marker_that_dies_while_waiting(tmp_path, monkeypatch):
+    monkeypatch.setattr(server.engine_updates, "settings_dir", lambda: tmp_path)
+    marker = tmp_path / "installing"
+    marker.write_text(f"2026.12.6\n{time.time()}", encoding="utf-8")
+    assert server.watch_preflight_install() is True
+    assert server.install_in_progress() is True
+    marker.write_text("2026.12.6\n1", encoding="utf-8")   # the install dies now
+    deadline = time.time() + 3
+    while server.install_in_progress() and time.time() < deadline:
+        time.sleep(0.05)
+    assert server.install_in_progress() is False
+    assert not marker.exists()
 
 
 def test_a_fresh_marker_closes_the_routes(settings, monkeypatch):
