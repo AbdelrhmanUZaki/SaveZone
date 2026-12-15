@@ -10,6 +10,8 @@ import json
 import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -103,24 +105,42 @@ def test_nothing_recorded_means_nothing_happens(monkeypatch):
 
 def test_two_installs_do_not_fight(tmp_path, monkeypatch):
     monkeypatch.setattr(engine_updates, "settings_dir", lambda: tmp_path)
-    ran = []
+    seen = {"ran": [], "held": {}, "released": 0.0}
+
+    def fake_install(v, **k):
+        seen["ran"].append(v)
+        seen["installed_at"] = time.time()
+        return True, ""
+
     monkeypatch.setattr(engine_updates, "read_state", lambda: {"pending_install": "2026.12.12"})
     monkeypatch.setattr(engine_updates, "installed_version", lambda: "2026.12.6")
     monkeypatch.setattr(engine_updates, "save_backup", lambda v: tmp_path / "backup")
-    monkeypatch.setattr(engine_updates, "install", lambda v, **k: ran.append(v) or (True, ""))
+    monkeypatch.setattr(engine_updates, "install", fake_install)
     monkeypatch.setattr(engine_updates, "verify", lambda v, **k: (True, ""))
     monkeypatch.setattr(engine_updates, "write_state", lambda state: None)
     monkeypatch.setattr(engine_updates, "log_event", lambda *a, **k: None)
-    # The lock file exists, held by a live process: somebody else is installing.
-    (tmp_path / "install.lock").write_text(
-        f"{__import__('os').getpid()}\n{engine_updates.time.time()}", encoding="utf-8"
-    )
-    monkeypatch.setattr(engine_updates, "INSTALL_LOCK_TIMEOUT", 0.2)
+
+    held = threading.Event()
+
+    def holder():
+        with engine_updates.install_lock() as mine:
+            assert mine
+            held.set()
+            time.sleep(0.5)
+            seen["held"]["ran"] = list(seen["ran"])
+            seen["released"] = time.time()
+
+    t = threading.Thread(target=holder)
+    t.start()
+    assert held.wait(5)
 
     outcome = engine_updates.apply_pending_install()
+    t.join(5)
 
-    assert outcome["status"] == "busy"
-    assert ran == [], "a second installer must not touch the venv"
+    assert outcome["status"] == "updated"
+    assert seen["held"]["ran"] == [], "a second installer must not touch the venv while the lock is held"
+    assert seen["installed_at"] >= seen["released"], "it installs only after the lock is released"
+    assert seen["ran"] == ["2026.12.12"], "it installs once"
 
 
 # ── 3. every yt-dlp route is gated, and the list is complete ─────────────
