@@ -42,7 +42,7 @@ The local engine runs on `http://127.0.0.1:18743`.
 
 ## Requirements
 
-- A current Chromium browser (the `offscreen` API needs Chrome 109+). Tested on Chrome on Linux, partially on Windows 11. Edge, Brave and Arc are not yet verified.
+- A Chromium browser at version **116 or newer** (the manifest's minimum; the `offscreen` API arrived in 109). Tested on Chrome and Brave on Linux, and partially on Windows 11. Edge and Arc are not yet verified.
 - Python **3.10+** (64-bit Python 3.12 recommended on Windows)
 - Optional but recommended on Mac/Linux: `uv` (package manager). Not needed on Windows: `SETUP_Windows.cmd` installs from `requirements-windows.txt` with pip
 - Network access on first setup (dependencies via `uv sync` on Mac/Linux, or `SETUP_Windows.cmd` on Windows)
@@ -202,7 +202,7 @@ Files you downloaded stay where they are until you delete them.
 
 ## Reporting a bug
 
-Open an [issue](https://github.com/islam-tareq-Acc/SaveZone/issues) with:
+Open an [issue](https://github.com/AbdelrhmanUZaki/SaveZone/issues) with:
 
 - the extension version (shown in the popup footer) and the engine version,
 - your browser and OS,

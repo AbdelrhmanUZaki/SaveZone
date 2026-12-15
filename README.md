@@ -43,7 +43,7 @@
 
 ## المتطلبات
 
-- متصفح Chromium حديث (واجهة `offscreen` بتحتاج Chrome 109 أو أحدث). متجرب على Chrome على لينكس، وعلى ويندوز 11 بتجربة جزئية. Edge وBrave وArc لسه متجربوش رسميًا.
+- متصفح Chromium إصدار **116** أو أحدث (ده الحد اللي في `manifest.json`؛ واجهة `offscreen` موجودة من 109). متجرب على Chrome وBrave على لينكس، وعلى ويندوز 11 بتجربة جزئية. Edge وArc لسه متجربوش رسميًا.
 - بايثون **3.10** أو أحدث، ويفضّل 3.12 بنظام 64-bit على ويندوز
 - `uv` (مدير باكدجات) — اختياري بس موصى بيه بشدة على ماك/لينكس. على ويندوز مش مطلوب: `SETUP_Windows.cmd` بينزّل الاعتماديات من `requirements-windows.txt` بالـ pip
 - نت أول مرة عشان تتثبت الاعتماديات (عن طريق `uv sync` على ماك/لينكس، أو `SETUP_Windows.cmd` على ويندوز)
@@ -202,7 +202,7 @@
 
 ## بلاغ عن مشكلة
 
-افتح Issue على [GitHub](https://github.com/islam-tareq-Acc/SaveZone/issues) واكتب فيه:
+افتح Issue على [GitHub](https://github.com/AbdelrhmanUZaki/SaveZone/issues) واكتب فيه:
 
 - نسخة الإضافة (من فوتر البوب أب) ونسخة المحرك،
 - المتصفح والنظام،
