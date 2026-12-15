@@ -30,7 +30,7 @@ def test_host_status_reports_not_running(tmp_path):
 
 def test_manifest_key_gives_the_id_registered_in_powershell():
     import base64, hashlib
-    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((ROOT / "src" / "extension" / "manifest.json").read_text(encoding="utf-8"))
     assert "nativeMessaging" in manifest["permissions"]
     der = base64.b64decode(manifest["key"])
     ext_id = "".join(chr(ord("a") + int(c, 16)) for c in hashlib.sha256(der).hexdigest()[:32])
@@ -55,7 +55,7 @@ def test_attribution_and_license_preserved():
     assert "Copyright (c) 2026 Abdelrahman Zaki" in (ROOT / "LICENSE").read_text(encoding="utf-8")
     notice = (ROOT / "NOTICE.txt").read_text(encoding="utf-8")
     assert "Abdelrahman Zaki" in notice and "MIT" in notice
-    html = (ROOT / "popup.html").read_text(encoding="utf-8")
+    html = (ROOT / "src" / "extension" / "popup.html").read_text(encoding="utf-8")
     assert "https://www.linkedin.com/in/islam-tareq-acc" in html and "Abdelrahman Zaki" in html
 
 

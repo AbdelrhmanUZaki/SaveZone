@@ -134,7 +134,7 @@ function Setup-Runtime {
     try {
         & $Python -B (Join-Path $Project 'windows_check.py')
         if ($LASTEXITCODE -ne 0) { throw 'Engine self-check failed. Read the error above.' }
-        & $Python -B (Join-Path $Project 'build_extension.py')
+        & $Python -B (Join-Path $Project 'tools\build_extension.py')
         if ($LASTEXITCODE -ne 0) { throw 'Could not build the extension folder.' }
     } finally { Pop-Location }
     (Get-FileHash -LiteralPath $Requirements -Algorithm SHA256).Hash | Set-Content -LiteralPath $Stamp -Encoding ASCII
@@ -173,8 +173,8 @@ try {
                 if ($NoSetup) { throw 'The runtime needs setup or repair. Run FIRST_RUN_Brave.cmd or SETUP_Windows.cmd first.' }
                 Setup-Runtime
             }
-            if (-not (Test-Path -LiteralPath (Join-Path $Project 'extension\manifest.json'))) {
-                & $Python -B (Join-Path $Project 'build_extension.py')
+            if (-not (Test-Path -LiteralPath (Join-Path $Project 'dist\extension\manifest.json'))) {
+                & $Python -B (Join-Path $Project 'tools\build_extension.py')
             }
             Register-NativeHost
             if (Wait-Engine 1) {

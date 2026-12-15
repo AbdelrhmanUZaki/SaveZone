@@ -3,8 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const root = path.join(__dirname, '..');
-const src = fs.readFileSync(path.join(root, 'content.js'), 'utf8');
+const { root, extension } = require('./paths');
+const src = fs.readFileSync(path.join(extension, 'content.js'), 'utf8');
 
 let pass = 0;
 function ok(cond, name) {
@@ -51,7 +51,7 @@ extChecks.forEach(([re, name]) => ok(re.test(src), name));
 console.log(`stale player (all causes): ${pass} checks passed`);
 
 // 7. The audit: no panel, toast or caption bar prints a raw engine detail.
-const popupSrc = fs.readFileSync(path.join(root, 'popup.js'), 'utf8');
+const popupSrc = fs.readFileSync(path.join(extension, 'popup.js'), 'utf8');
 ok(!/showToast\([^)]*data\.detail/.test(popupSrc), 'no toast prints a raw detail');
 ok(!/new Error\(data\.detail/.test(popupSrc), 'no thrown error carries a raw detail');
 ok(/translateEngineError\(parsed && parsed\.detail\)/.test(popupSrc), 'the formats table maps the detail');
@@ -59,7 +59,7 @@ ok(/translate(?:Engine|Link)Error\(err\.detail/.test(popupSrc), 'the link panel 
 ok(/translateEngineError\(data\.detail\)/.test(popupSrc), 'the playlist and session paths map the detail');
 ok(/cleanEngineSentence\(detail\)/.test(src), 'the caption bar uses a cleaned sentence');
 // 8. /stream never lands in the page as "(no code)".
-const contentSrc = fs.readFileSync(path.join(root, 'content.js'), 'utf8');
+const contentSrc = fs.readFileSync(path.join(extension, 'content.js'), 'utf8');
 ok(/STREAM_NO_AUDIO: \{/.test(contentSrc), 'the page has words for a video with no playable audio');
 ok(/INVALID_VIDEO_ID: \{/.test(contentSrc), 'and for a video id the engine will not accept');
 ok(/case 'STREAM_NO_AUDIO'/.test(popupSrc), 'the popup maps that code too');

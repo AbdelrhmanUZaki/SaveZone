@@ -18,7 +18,7 @@
   <img src="screenshots/download-formats.png" alt="جدول الصيغ في مدير التحميلات" width="800">
 </p>
 
-> **نسخة ويندوز (أحدث إصدار):** افتح [START_HERE_AR.html](START_HERE_AR.html) الأول، وتاريخ كل إصدار في [WINDOWS_CHANGES.md](WINDOWS_CHANGES.md). شغّل `SETUP_Windows.cmd` مرة، وبعدها شغّل `python -B build_extension.py` مرة عشان يتعمل فولدر `extension`، وحمّله في المتصفح، وبعدها شغّل `START_SaveZone.cmd`. `uv` مش مطلوب على ويندوز. متنسخش `.venv` من جهاز أو نظام تاني.
+> **نسخة ويندوز (أحدث إصدار):** افتح [START_HERE_AR.html](START_HERE_AR.html) الأول، وتاريخ كل إصدار في [WINDOWS_CHANGES.md](WINDOWS_CHANGES.md). شغّل `SETUP_Windows.cmd` مرة، وبعدها شغّل `python -B tools/build_extension.py` مرة عشان يتعمل فولدر `dist/extension`، وحمّله في المتصفح، وبعدها شغّل `START_SaveZone.cmd`. `uv` مش مطلوب على ويندوز. متنسخش `.venv` من جهاز أو نظام تاني.
 
 
 > 🇬🇧 **English?** Read the [English README](README.en.md) →
@@ -60,7 +60,7 @@
 1. افتح `chrome://extensions`
 2. فعّل **Developer mode** (وضع المطوّر)
 3. اضغط **Load unpacked** (تحميل غير مضغوط)
-4. شغّل `python -B build_extension.py` (مرة واحدة — أو `SETUP_Windows.cmd` على ويندوز) واختار فولدر `extension`
+4. شغّل `python -B tools/build_extension.py` (مرة واحدة — أو `SETUP_Windows.cmd` على ويندوز) واختار فولدر `dist/extension`
 
 ### ٢) شغّل المحرك
 

@@ -33,4 +33,4 @@ jobs:
       - name: Test filename handling
         run: node tests/test_download_names.js
       - name: Rebuild the load-unpacked folder
-        run: uv run --locked python -B build_extension.py
+        run: uv run --locked python -B tools/build_extension.py

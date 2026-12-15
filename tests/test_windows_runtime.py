@@ -193,7 +193,7 @@ def test_version_matches_everywhere():
     Comparing them with server.ENGINE_VERSION instead of a literal keeps a
     release bump to one place and still catches a forgotten file.
     """
-    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    manifest = json.loads((ROOT / "src" / "extension" / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["version"] == server.ENGINE_VERSION
 
 

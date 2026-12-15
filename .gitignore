@@ -36,5 +36,5 @@ engine.lock
 .opencode/
 .token-savior-cache.json
 
-# Built extension folder (python -B build_extension.py)
-extension/
+# Built extension folder (python -B tools/build_extension.py)
+dist/

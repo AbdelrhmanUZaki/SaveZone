@@ -150,7 +150,7 @@ class TestAlertDetection:
     def test_extension_checks_for_alert_file(self):
         """Browser extension checks for alert file on startup."""
         # This tests the concept - actual implementation in popup.js
-        script_path = Path(__file__).parent.parent / "popup.js"
+        script_path = Path(__file__).parent.parent / "src" / "extension" / "popup.js"
 
         if script_path.exists():
             content = script_path.read_text()
