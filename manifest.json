@@ -19,7 +19,8 @@
     "*://*.youtube.com/*",
     "*://*.googlevideo.com/*",
     "http://127.0.0.1:18743/*",
-    "http://localhost:18743/*"
+    "http://localhost:18743/*",
+    "https://api.github.com/*"
   ],
   "optional_host_permissions": [
     "https://*/*",

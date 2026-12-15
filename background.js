@@ -19,6 +19,52 @@ const LAST_ACTIVE_SESSION_TAB_KEY = 'lastActiveSessionTabId';
 // Track which tabs currently have SaveZone audio active in memory for fast routing.
 let activeAudioTabs = new Map(); // tabId -> { videoId, title, isPlaying, tabId, updatedAt }
 
+// ---- Extension update notice (issue #5) ----
+// One GitHub request a day at most. update_check.js holds the check and the
+// copy; this file only owns the storage and the timing.
+const UPDATE_NOTICE_KEY = 'sz_update_notice';
+let updateCheckLoaded = null;
+
+function ensureUpdateCheckLoaded() {
+  if (typeof globalThis.checkExtensionUpdate === 'function') {
+    return Promise.resolve();
+  }
+  if (!updateCheckLoaded) {
+    // A module service worker cannot importScripts(); a dynamic import is the
+    // way to load the second file. A failure leaves the notice off, not broken.
+    updateCheckLoaded = import('./update_check.js').catch(() => {});
+  }
+  return updateCheckLoaded;
+}
+
+async function maybeCheckExtensionUpdate(now) {
+  if (typeof globalThis.checkExtensionUpdate !== 'function') return null;
+  const at = typeof now === 'number' ? now : Date.now();
+  let stored = null;
+  try {
+    const got = await chrome.storage.local.get(UPDATE_NOTICE_KEY);
+    stored = (got && got[UPDATE_NOTICE_KEY]) || null;
+  } catch (e) {
+    stored = null;
+  }
+  if (stored && !globalThis.shouldCheckForUpdate(stored, at)) return stored;
+  try {
+    const notice = await globalThis.checkExtensionUpdate({
+      fetchImpl: (url, options) => fetch(url, options),
+      currentVersion: chrome.runtime.getManifest().version,
+      now: at,
+    });
+    await chrome.storage.local.set({ [UPDATE_NOTICE_KEY]: notice });
+    return notice;
+  } catch (e) {
+    return stored;
+  }
+}
+
+ensureUpdateCheckLoaded()
+  .then(() => maybeCheckExtensionUpdate())
+  .catch(() => {});
+
 // ---- Engine auto-start (native messaging host, no visible window) ----
 const NATIVE_HOST = 'com.savezone.launcher';
 let ensureEnginePromise = null;
@@ -378,6 +424,13 @@ function extractVideoId(url) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message && message.type === 'ENSURE_ENGINE') {
     ensureEngine().then(sendResponse, (e) => sendResponse({ ok: false, reason: String(e && e.message || e) }));
+    return true;
+  }
+  if (message && message.type === 'GET_UPDATE_NOTICE') {
+    ensureUpdateCheckLoaded()
+      .then(() => maybeCheckExtensionUpdate())
+      .then((notice) => sendResponse({ notice }))
+      .catch(() => sendResponse({ notice: null }));
     return true;
   }
   if (message.type === 'REGISTER_AUDIO_TAB') {
