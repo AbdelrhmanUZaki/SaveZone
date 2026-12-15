@@ -1487,6 +1487,34 @@ async def install_window_middleware(request: Request, call_next):
     return await call_next(request)
 
 
+# Playback and the download panel ask YouTube the same question about the same
+# video, and an extraction costs seconds. The stream answer carries the full
+# format list, so /formats reuses it instead of extracting again.
+_formats_cache: dict[str, dict] = {}
+_formats_cache_lock = threading.Lock()
+FORMATS_CACHE_TTL_SECONDS = 3600
+FORMATS_CACHE_MAX_ENTRIES = 32
+
+
+def remember_formats(video_id: str, data: dict) -> None:
+    with _formats_cache_lock:
+        _formats_cache[video_id] = {"data": data, "ts": time.time()}
+        while len(_formats_cache) > FORMATS_CACHE_MAX_ENTRIES:
+            oldest = min(_formats_cache, key=lambda key: _formats_cache[key]["ts"])
+            del _formats_cache[oldest]
+
+
+def cached_formats(video_id: str) -> dict | None:
+    with _formats_cache_lock:
+        entry = _formats_cache.get(video_id)
+        if not entry:
+            return None
+        if time.time() - entry["ts"] > FORMATS_CACHE_TTL_SECONDS:
+            del _formats_cache[video_id]
+            return None
+        return entry["data"]
+
+
 @app.get("/formats/{video_id}")
 def get_formats(
     video_id: str, x_savezone_auth: str | None = Header(default=None)
@@ -1495,9 +1523,14 @@ def get_formats(
     refuse_during_install()
     video_id = sanitize_video_id(video_id)
 
+    cached = cached_formats(video_id)
+    if cached is not None:
+        return cached
     try:
         info, _client = extract_youtube_info(video_id)
-        return collect_and_dedupe_formats(info)
+        data = collect_and_dedupe_formats(info)
+        remember_formats(video_id, data)
+        return data
     except Exception as exc:
         raise HTTPException(status_code=400, detail=public_download_error(exc))
 
@@ -4107,6 +4140,7 @@ def get_stream(
     try:
         try:
             info = _extract_info_for_stream(video_id)
+            remember_formats(video_id, collect_and_dedupe_formats(info))
         except NoPlayableAudioError as exc:
             # Which of the three problems this is, and the line to ask him for.
             code = stream_no_audio_code(
