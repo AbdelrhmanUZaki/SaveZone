@@ -38,6 +38,20 @@
     "service_worker": "background.js",
     "type": "module"
   },
+  "commands": {
+    "toggle-playback": {
+      "suggested_key": { "default": "Alt+Shift+P" },
+      "description": "Play or pause SaveZone audio"
+    },
+    "toggle-savezone": {
+      "suggested_key": { "default": "Alt+Shift+M" },
+      "description": "Turn SaveZone on or off for this tab"
+    },
+    "open-settings": {
+      "suggested_key": { "default": "Alt+Shift+S" },
+      "description": "Open SaveZone settings"
+    }
+  },
   "content_scripts": [
     {
       "matches": [

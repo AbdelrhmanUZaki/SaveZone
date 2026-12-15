@@ -1320,6 +1320,19 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
+  // A shortcut asks for the settings panel; the flag is consumed once so a
+  // later ordinary open does not jump there again.
+  (async () => {
+    let requested = false;
+    try {
+      const got = await chrome.storage.local.get('sz_open_settings');
+      requested = !!(got && got.sz_open_settings);
+      if (requested) await chrome.storage.local.remove('sz_open_settings');
+    } catch (e) { requested = false; }
+    if (!requested && !/[?&]open=settings\b/.test(location.search)) return;
+    if (openSettingsBtn) openSettingsBtn.click();
+  })();
+
   if (closeSettingsBtn && settingsPanel) {
     closeSettingsBtn.addEventListener('click', () => {
       settingsPanel.style.display = 'none';

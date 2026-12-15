@@ -4606,6 +4606,35 @@ let preferredAudioLang = null;
       }
       sendResponse({ success: true });
       return true;
+    } else if (message.type === 'SHORTCUT') {
+      // The same actions as the visible buttons (#12).
+      if (message.command === 'toggle-playback') {
+        if (!audioElement) {
+          sendResponse({ success: false });
+          return true;
+        }
+        if (audioElement.paused) {
+          playMedia(audioElement, 'shortcut')
+            .catch(e => debugLog('Play failed:', e && e.name));
+        } else {
+          pauseMedia(audioElement, 'shortcut');
+        }
+        sendResponse({ success: true });
+        return true;
+      }
+      if (message.command === 'toggle-savezone') {
+        const desired = !isEnabled;
+        const nativeToggleBtn = document.getElementById('ytap-native-toggle');
+        if (nativeToggleBtn && typeof nativeToggleBtn.click === 'function') {
+          nativeToggleBtn.click();
+        } else {
+          applyAudioModeState(desired, 'shortcut-toggle');
+        }
+        sendResponse({ success: true });
+        return true;
+      }
+      sendResponse({ success: false });
+      return true;
     } else if (message.type === 'STATE_CHANGED') {
       debugLog('[CONTENT] STATE_CHANGED received:', message.enabled);
       applyAudioModeState(message.enabled, 'popup-toggle');
