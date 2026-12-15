@@ -65,6 +65,56 @@ ensureUpdateCheckLoaded()
   .then(() => maybeCheckExtensionUpdate())
   .catch(() => {});
 
+// ---- Page detector, one origin at a time (#21) ----
+// Nothing runs on a site until the user ticks the box there and accepts the
+// host permission. The origin list is stored so a restarted worker restores it.
+const AUTODETECT_KEY = 'sz_autodetect_origins';
+const DETECT_SCRIPT_PREFIX = 'savezone-detect:';
+
+function normalizeDetectOrigin(value) {
+  try {
+    const url = new URL(String(value || ''));
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return url.origin;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function getAutodetectOrigins() {
+  try {
+    const got = await chrome.storage.local.get(AUTODETECT_KEY);
+    const list = got && got[AUTODETECT_KEY];
+    return Array.isArray(list) ? list.filter((item) => typeof item === 'string') : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+async function registerDetectScript(origin) {
+  const id = DETECT_SCRIPT_PREFIX + origin;
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+  if (existing && existing.length) return;
+  await chrome.scripting.registerContentScripts([{
+    id,
+    matches: [`${origin}/*`],
+    js: ['detect.js'],
+    runAt: 'document_idle',
+  }]);
+}
+
+async function restoreAutodetectScripts() {
+  for (const origin of await getAutodetectOrigins()) {
+    try {
+      await registerDetectScript(origin);
+    } catch (e) {
+      // The permission was revoked since it was stored; forget the origin.
+      const left = (await getAutodetectOrigins()).filter((item) => item !== origin);
+      await chrome.storage.local.set({ [AUTODETECT_KEY]: left });
+    }
+  }
+}
+
 // ---- Engine auto-start (native messaging host, no visible window) ----
 const NATIVE_HOST = 'com.savezone.launcher';
 let ensureEnginePromise = null;
@@ -431,6 +481,45 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .then(() => maybeCheckExtensionUpdate())
       .then((notice) => sendResponse({ notice }))
       .catch(() => sendResponse({ notice: null }));
+    return true;
+  }
+  if (message && message.type === 'ENABLE_AUTODETECT') {
+    const origin = normalizeDetectOrigin(message.origin);
+    if (!origin) {
+      sendResponse({ ok: false, reason: 'bad_origin' });
+      return true;
+    }
+    (async () => {
+      await registerDetectScript(origin);
+      const origins = await getAutodetectOrigins();
+      if (!origins.includes(origin)) origins.push(origin);
+      await chrome.storage.local.set({ [AUTODETECT_KEY]: origins });
+      sendResponse({ ok: true, origins });
+    })().catch((e) => sendResponse({ ok: false, reason: String(e && e.message || e) }));
+    return true;
+  }
+  if (message && message.type === 'DISABLE_AUTODETECT') {
+    const origin = normalizeDetectOrigin(message.origin);
+    if (!origin) {
+      sendResponse({ ok: false, reason: 'bad_origin' });
+      return true;
+    }
+    (async () => {
+      try {
+        await chrome.scripting.unregisterContentScripts({ ids: [DETECT_SCRIPT_PREFIX + origin] });
+      } catch (e) {
+        // It was not registered; the stored list is what matters.
+      }
+      const origins = (await getAutodetectOrigins()).filter((item) => item !== origin);
+      await chrome.storage.local.set({ [AUTODETECT_KEY]: origins });
+      sendResponse({ ok: true, origins });
+    })().catch((e) => sendResponse({ ok: false, reason: String(e && e.message || e) }));
+    return true;
+  }
+  if (message && message.type === 'GET_AUTODETECT') {
+    getAutodetectOrigins()
+      .then((origins) => sendResponse({ origins }))
+      .catch(() => sendResponse({ origins: [] }));
     return true;
   }
   if (message.type === 'REGISTER_AUDIO_TAB') {
@@ -983,6 +1072,9 @@ if (chrome.commands && chrome.commands.onCommand) {
     } catch (e) { /* the active tab is not a SaveZone page */ }
   });
 }
+
+// A restarted worker has no registered scripts until this runs.
+restoreAutodetectScripts().catch(() => {});
 
 // Bring the engine up as soon as the browser starts, so it is ready before the first video.
 chrome.runtime.onStartup.addListener(() => { ensureEngine().catch(() => {}); });

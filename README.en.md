@@ -102,6 +102,7 @@ Offline/locked-down machines:
 - Use the download UI to fetch audio/video formats
 - Videos inside a playlist show a **"Download full playlist"** button — the kind (audio/video) follows the sub-tab you're on, videos download in order into their own folder, and closing the popup doesn't stop the batch
 - Shortcuts: `Alt+Shift+P` plays or pauses SaveZone audio, `Alt+Shift+M` turns SaveZone on or off for the current tab, and `Alt+Shift+S` opens its settings. Change them on `chrome://extensions/shortcuts`
+- **Auto-detect on other sites:** open the popup on a page that is not YouTube, tick **Detect downloads on this site**, and accept Chrome's permission for that one site. It is off by default and works one site at a time; the detector reads the page URL and its media URLs, and shows a **Download with SaveZone** button when it finds one. Untick the box to stop it.
 
 ---
 

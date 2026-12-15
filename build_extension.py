@@ -13,6 +13,7 @@ FILES = [
     "manifest.json", "background.js", "remote_audio.js", "player_support.js", "playback_speed.js", "offscreen.html", "offscreen.js", "content.js", "download_names.js",
     "popup.html", "popup.css", "popup.js", "i18n.js", "advanced.html", "advanced.css", "advanced.js", "session_cookies.js",
     "update_check.js",
+    "detect.js", "autodetect.js",
 ]
 FOLDERS = ["icons", "player"]
 
