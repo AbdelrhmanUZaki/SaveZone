@@ -155,7 +155,7 @@ async function waitFor(fn, timeoutMs = 20000, step = 500) {
     !!document.getElementById('yt-speed-up'),
     !!document.getElementById('yt-speed-reset'),
   ])()`);
-  check('the player has the three speed buttons',
+  check('the row has the three speed buttons',
         speedButtons && speedButtons.every(Boolean), JSON.stringify(speedButtons));
   check('the offscreen audio element is readable', typeof (await readRate()) === 'number');
 
