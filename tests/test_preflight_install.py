@@ -5,8 +5,10 @@ still leaves an old core in memory against new files, and four routes were
 outside the install window. Both are structural now, and these tests fail if
 either slips back.
 """
+import contextlib
 import inspect
 import json
+import os
 import re
 import subprocess
 import sys
@@ -23,6 +25,13 @@ import server
 
 ROOT = Path(server.__file__).resolve().parent
 HTTP_AUTH = {"X-SaveZone-Auth": server.API_AUTH_TOKEN}
+
+
+@pytest.fixture(autouse=True)
+def _settings_in_tmp(tmp_path, monkeypatch):
+    """The pre-flight now takes the lock and writes a marker: never the real one."""
+    monkeypatch.setattr(engine_updates, "settings_dir", lambda: tmp_path)
+    return tmp_path
 
 # The helpers that reach yt-dlp. A route that calls one of these, or names
 # yt_dlp directly, is a yt-dlp route.
@@ -141,6 +150,39 @@ def test_two_installs_do_not_fight(tmp_path, monkeypatch):
     assert seen["held"]["ran"] == [], "a second installer must not touch the venv while the lock is held"
     assert seen["installed_at"] >= seen["released"], "it installs only after the lock is released"
     assert seen["ran"] == ["2026.12.12"], "it installs once"
+
+
+def test_preflight_holds_the_lock_while_the_marker_exists(tmp_path, monkeypatch):
+    seen = {}
+
+    @contextlib.contextmanager
+    def fake_lock():
+        (tmp_path / "install.lock").write_text(
+            f"{os.getpid()}\n{time.time()}", encoding="utf-8"
+        )
+        seen["locked"] = True
+        try:
+            yield True
+        finally:
+            (tmp_path / "install.lock").unlink(missing_ok=True)
+
+    monkeypatch.setattr(engine_updates, "install_lock", fake_lock)
+
+    def fake_apply():
+        marker = tmp_path / "installing"
+        seen["marker"] = marker.exists()
+        seen["owner"] = marker.read_text(encoding="utf-8").splitlines()[2]
+        return {"status": "nothing"}
+
+    monkeypatch.setattr(engine_updates, "apply_pending_install", fake_apply)
+    monkeypatch.setattr(engine_updates, "pending_install_version", lambda: "2026.12.12")
+
+    assert preflight_install.install_pending() == 0
+    assert seen["locked"] is True
+    assert seen["marker"] is True, "the marker is written only under the lock"
+    assert seen["owner"] == str(os.getpid())
+    assert not (tmp_path / "installing").exists()
+    assert not (tmp_path / "install.lock").exists()
 
 
 # ── 3. every yt-dlp route is gated, and the list is complete ─────────────
