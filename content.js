@@ -82,8 +82,6 @@ let preferredAudioLang = null;
   const API_BASE = 'http://127.0.0.1:18743';
   const API_AUTH_TOKEN = 'savezone-local-2026';
 
-  const PLAYBACK_SPEED_OPTIONS = ['0.25', '0.5', '0.75', '1', '1.25', '1.5', '1.75', '2', '2.25', '2.5', '2.75', '3'];
-
   const SESSION_STATUS = {
     DETECTING: 'detecting',
     LOADING_STREAM: 'loading-stream',
@@ -1073,9 +1071,10 @@ let preferredAudioLang = null;
   }
 
   function syncPlaybackSpeedControls() {
-    const speedSelect = document.getElementById('yt-speed');
-    if (speedSelect) {
-      speedSelect.value = String(playbackSpeed);
+    // The reset button doubles as the display: its label is the speed in use.
+    const speedReset = document.getElementById('yt-speed-reset');
+    if (speedReset) {
+      speedReset.textContent = `${playbackSpeed}x`;
     }
   }
 
@@ -3355,28 +3354,39 @@ let preferredAudioLang = null;
         .ytap-speed {
           margin-left: auto;
           flex-shrink: 0;
-        }
-
-        .ytap-speed select {
-          -webkit-appearance: none;
-          appearance: none;
+          display: flex;
+          align-items: center;
+          gap: 2px;
           background: var(--ytap-bg-elevated);
           border: 1px solid var(--ytap-border);
+          border-radius: 9999px;
+          padding: 2px;
+        }
+
+        .ytap-speed button {
+          -webkit-appearance: none;
+          appearance: none;
+          background: none;
+          border: none;
           color: var(--ytap-text-secondary);
           font-size: 10px;
           font-weight: 600;
-          padding: 4px 20px 4px 8px;
+          min-width: 20px;
+          height: 20px;
+          padding: 0 4px;
           border-radius: 9999px;
-          outline: none;
           cursor: pointer;
-          background-image: url("data:image/svg+xml,%3Csvg width='8' height='5' viewBox='0 0 8 5' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L4 4L7 1' stroke='%2364758B' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-          background-repeat: no-repeat;
-          background-position: right 7px center;
+          line-height: 1;
         }
 
-        .ytap-speed select:hover,
-        .ytap-speed select:focus {
-          border-color: var(--ytap-accent);
+        .ytap-speed #yt-speed-reset {
+          min-width: 34px;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .ytap-speed button:hover,
+        .ytap-speed button:focus-visible {
+          background: var(--ytap-border);
           color: var(--ytap-text);
         }
 
@@ -3484,10 +3494,10 @@ let preferredAudioLang = null;
             </button>
             <input type="range" min="0" max="100" value="100" id="yt-volume" aria-label="Volume">
           </div>
-          <div class="ytap-speed">
-            <select id="yt-speed" aria-label="Playback speed">
-              ${PLAYBACK_SPEED_OPTIONS.map((speed) => `<option value="${speed}"${speed === '1' ? ' selected' : ''}>${speed}x</option>`).join('')}
-            </select>
+          <div class="ytap-speed" role="group" aria-label="Playback speed">
+            <button type="button" id="yt-speed-down" aria-label="Slower" title="Slower">−</button>
+            <button type="button" id="yt-speed-reset" aria-label="Reset playback speed" title="Reset to 1x">1x</button>
+            <button type="button" id="yt-speed-up" aria-label="Faster" title="Faster">+</button>
           </div>
         </div>
 
@@ -3602,7 +3612,9 @@ let preferredAudioLang = null;
     const rewindBtn = document.getElementById('yt-rewind');
     const forwardBtn = document.getElementById('yt-forward');
     const muteBtn = document.getElementById('yt-mute');
-    const speedSelect = document.getElementById('yt-speed');
+    const speedDown = document.getElementById('yt-speed-down');
+    const speedUp = document.getElementById('yt-speed-up');
+    const speedReset = document.getElementById('yt-speed-reset');
     const volumeOnIcon = document.querySelector('.ytap-volume-on-icon');
     const volumeOffIcon = document.querySelector('.ytap-volume-off-icon');
     let prevVolume = 100;
@@ -3700,9 +3712,19 @@ let preferredAudioLang = null;
     }
 
     if (playBtn) playBtn.addEventListener('click', togglePlayback);
-    if (speedSelect) {
-      speedSelect.addEventListener('change', () => {
-        applyPlaybackSpeed(speedSelect.value);
+    if (speedDown) {
+      speedDown.addEventListener('click', () => {
+        applyPlaybackSpeed(SaveZoneSpeed.next(playbackSpeed, -1));
+      });
+    }
+    if (speedUp) {
+      speedUp.addEventListener('click', () => {
+        applyPlaybackSpeed(SaveZoneSpeed.next(playbackSpeed, 1));
+      });
+    }
+    if (speedReset) {
+      speedReset.addEventListener('click', () => {
+        applyPlaybackSpeed(SaveZoneSpeed.reset());
       });
     }
     wireExtras();
