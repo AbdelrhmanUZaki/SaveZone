@@ -28,3 +28,9 @@ def test_source_folders_exist():
 def test_e2e_drivers_live_under_tests_e2e():
     assert not list((ROOT / "tests").glob("e2e_*")), "e2e drivers belong in tests/e2e/"
     assert (ROOT / "tests" / "e2e" / "e2e_sequence.js").is_file()
+
+
+def test_windows_workflow_parses_the_moved_powershell_launchers():
+    workflow = (ROOT / ".github" / "workflows" / "windows-runtime.yml").read_text(encoding="utf-8")
+    assert "Get-ChildItem launchers\\windows\\*.ps1" in workflow
+    assert "Get-ChildItem *.ps1" not in workflow, "a root glob matches nothing after the move"
