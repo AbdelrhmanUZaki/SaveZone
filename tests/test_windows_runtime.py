@@ -16,7 +16,7 @@ import time
 from fastapi.testclient import TestClient
 import pytest
 
-from tests.paths import ENGINE
+from tests.paths import ENGINE, WINDOWS
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import server
@@ -212,7 +212,7 @@ def test_extension_build_contains_only_extension_assets(tmp_path):
 
 
 def test_powershell_native_commands_do_not_embed_python_quoted_programs():
-    source = (ROOT / "windows.ps1").read_text(encoding="utf-8")
+    source = (WINDOWS / "windows.ps1").read_text(encoding="utf-8")
     assert "windows_check.py" in source
     assert "Start-Job" not in source
     assert "Clear-OrphanProcesses" not in source

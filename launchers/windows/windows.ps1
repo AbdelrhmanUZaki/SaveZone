@@ -7,7 +7,10 @@ param(
     [switch]$Service
 )
 $ErrorActionPreference = 'Stop'
-$Project = $PSScriptRoot
+$Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$Project = $Root
+$Tools = Join-Path $Project 'tools'
+$Extension = Join-Path $Project 'dist\extension'
 $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:PYTHONUTF8 = '1'
 $DataDir = Join-Path $env:LOCALAPPDATA 'SaveZone'
@@ -19,7 +22,7 @@ $Engine = Join-Path $Project 'src\engine'
 $Supervisor = Join-Path $Engine 'windows_supervisor.py'
 $Startup = [Environment]::GetFolderPath('Startup')
 $Shortcut = Join-Path $Startup 'SaveZone Engine.lnk'
-$HiddenLauncher = Join-Path $Project 'hidden_launcher.vbs'
+$HiddenLauncher = Join-Path $PSScriptRoot 'hidden_launcher.vbs'
 $HostName = 'com.savezone.launcher'
 $ExtensionId = 'mbjggcpmibennbgaghcfianjiohopfkd'
 # Each element is parenthesized: in PowerShell the comma binds tighter than +,
@@ -49,7 +52,7 @@ function Register-NativeHost {
     $manifest = [ordered]@{
         name = $HostName
         description = 'Starts the SaveZone local engine in the background'
-        path = (Join-Path $Project 'native_host.bat')
+        path = (Join-Path $PSScriptRoot 'native_host.bat')
         type = 'stdio'
         allowed_origins = @('chrome-extension://' + $ExtensionId + '/')
     }
@@ -135,7 +138,7 @@ function Setup-Runtime {
     try {
         & $Python -B (Join-Path $Engine 'windows_check.py')
         if ($LASTEXITCODE -ne 0) { throw 'Engine self-check failed. Read the error above.' }
-        & $Python -B (Join-Path $Project 'tools\build_extension.py')
+        & $Python -B (Join-Path $Tools 'build_extension.py')
         if ($LASTEXITCODE -ne 0) { throw 'Could not build the extension folder.' }
     } finally { Pop-Location }
     (Get-FileHash -LiteralPath $Requirements -Algorithm SHA256).Hash | Set-Content -LiteralPath $Stamp -Encoding ASCII
@@ -174,8 +177,8 @@ try {
                 if ($NoSetup) { throw 'The runtime needs setup or repair. Run FIRST_RUN_Brave.cmd or SETUP_Windows.cmd first.' }
                 Setup-Runtime
             }
-            if (-not (Test-Path -LiteralPath (Join-Path $Project 'dist\extension\manifest.json'))) {
-                & $Python -B (Join-Path $Project 'tools\build_extension.py')
+            if (-not (Test-Path -LiteralPath (Join-Path $Extension 'manifest.json'))) {
+                & $Python -B (Join-Path $Tools 'build_extension.py')
             }
             Register-NativeHost
             if (Wait-Engine 1) {

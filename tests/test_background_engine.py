@@ -6,7 +6,7 @@ import sys
 import re
 from pathlib import Path
 
-from tests.paths import ENGINE, ROOT
+from tests.paths import ENGINE, ROOT, WINDOWS
 
 
 def host_call(message, env_extra=None):
@@ -34,19 +34,19 @@ def test_manifest_key_gives_the_id_registered_in_powershell():
     assert "nativeMessaging" in manifest["permissions"]
     der = base64.b64decode(manifest["key"])
     ext_id = "".join(chr(ord("a") + int(c, 16)) for c in hashlib.sha256(der).hexdigest()[:32])
-    ps = (ROOT / "windows.ps1").read_text(encoding="utf-8")
+    ps = (WINDOWS / "windows.ps1").read_text(encoding="utf-8")
     assert f"$ExtensionId = '{ext_id}'" in ps
 
 
 def test_windows_files_are_crlf_and_background_is_windowless():
     for name in ["FIRST_RUN_Brave.cmd", "START_SaveZone.cmd", "START_Visible_Debug.cmd", "DISABLE_AutoStart_Completely.cmd", "native_host.bat"]:
-        data = (ROOT / name).read_bytes()
+        data = (WINDOWS / name).read_bytes()
         assert b"\r\n" in data and not re.search(rb"(?<!\r)\n", data), name
-    vbs = (ROOT / "hidden_launcher.vbs").read_text(encoding="utf-8")
+    vbs = (WINDOWS / "hidden_launcher.vbs").read_text(encoding="utf-8")
     assert "pythonw.exe" in vbs and ", 0, False" in vbs
-    ps = (ROOT / "windows.ps1").read_text(encoding="utf-8")
+    ps = (WINDOWS / "windows.ps1").read_text(encoding="utf-8")
     assert "Background" in ps and "wscript.exe" in ps and "Register-NativeHost" in ps
-    first = (ROOT / "FIRST_RUN_Brave.cmd").read_text(encoding="utf-8")
+    first = (WINDOWS / "FIRST_RUN_Brave.cmd").read_text(encoding="utf-8")
     assert "-Action RegisterHost" in first and "-Action Background" in first
     assert "-Action Install" not in first and "Keep this window open" not in first
 
@@ -72,17 +72,17 @@ def test_supervisor_survives_pythonw_without_stdio(tmp_path):
 
 
 def test_signin_start_is_optional_and_full_disable_exists():
-    ps = (ROOT / "windows.ps1").read_text(encoding="utf-8")
+    ps = (WINDOWS / "windows.ps1").read_text(encoding="utf-8")
     assert "'DisableAll'" in ps and "'RegisterHost'" in ps
     # Install (sign-in shortcut) is only reached from the optional ENABLE file.
-    for p in ROOT.glob("*.cmd"):
+    for p in WINDOWS.glob("*.cmd"):
         uses = "-Action Install" in p.read_text(encoding="utf-8")
         assert uses == (p.name == "ENABLE_StartAtLogin.cmd"), p.name
 
 
 def test_powershell_host_keys_are_separate_array_elements():
     """Real Windows failure: 'a' + $x, 'b' + $x became ONE path (comma binds tighter than +)."""
-    ps = (ROOT / "windows.ps1").read_text(encoding="utf-8")
+    ps = (WINDOWS / "windows.ps1").read_text(encoding="utf-8")
     block = ps[ps.index("$HostKeys = @("):ps.index("function Wait-Engine")]
     lines = [l.strip() for l in block.splitlines() if l.strip().startswith(("(", "'"))]
     assert len(lines) == 3, lines

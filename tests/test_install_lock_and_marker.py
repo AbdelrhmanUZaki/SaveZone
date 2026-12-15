@@ -13,7 +13,7 @@ import engine_updates
 import preflight_install
 import server
 
-from tests.paths import ENGINE, ROOT
+from tests.paths import ENGINE, LINUX, ROOT
 
 
 @pytest.fixture(autouse=True)
@@ -302,6 +302,6 @@ def test_the_always_open_routes_are_consulted_by_the_middleware():
 
 
 def test_the_uv_fallback_runs_the_preflight_too():
-    sh = (ROOT / "run_engine.sh").read_text(encoding="utf-8")
+    sh = (LINUX / "run_engine.sh").read_text(encoding="utf-8")
     uv_line = sh.index("uv run --project")
     assert "preflight_install" in sh[:uv_line].rsplit("\n\n", 1)[-1] or "preflight_install" in sh[uv_line - 200:uv_line]

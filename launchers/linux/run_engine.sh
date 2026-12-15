@@ -3,7 +3,7 @@
 # SaveZone Engine Wrapper with Health Monitoring
 # Automatically restarts hung/unresponsive servers
 #
-# Usage: ./run_engine.sh [OPTIONS]
+# Usage: ./launchers/linux/run_engine.sh [OPTIONS]
 #   --help       Show this help message
 #   --foreground Run in foreground (for debugging)
 #
@@ -13,7 +13,7 @@ set -o pipefail
 # ── Configuration ────────────────────────────────────────────────────────────────
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$SCRIPT_DIR"
+PROJECT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 ENGINE_DIR="$PROJECT_DIR/src/engine"
 export PYTHONPATH="$ENGINE_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
@@ -561,7 +561,7 @@ show_help() {
     cat << EOF
 SaveZone Engine Wrapper with Health Monitoring
 
-Usage: ./run_engine.sh [OPTIONS]
+Usage: ./launchers/linux/run_engine.sh [OPTIONS]
 
 Options:
   --help       Show this help message

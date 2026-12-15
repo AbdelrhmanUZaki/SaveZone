@@ -6,6 +6,7 @@ Dim shell, files, root, data, pyw, command
 Set shell = CreateObject("WScript.Shell")
 Set files = CreateObject("Scripting.FileSystemObject")
 root = files.GetParentFolderName(WScript.ScriptFullName)
+root = files.GetParentFolderName(files.GetParentFolderName(root))
 data = shell.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\SaveZone"
 pyw = data & "\runtime\Scripts\pythonw.exe"
 If files.FileExists(pyw) Then
