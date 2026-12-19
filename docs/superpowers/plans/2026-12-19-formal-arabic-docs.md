@@ -183,19 +183,19 @@ python3 -B /tmp/doc_snapshot.py /tmp/readme.before.md > /tmp/readme.before.json
 - Consumes: the two helpers above.
 - Produces: nothing used by later tasks.
 
-- [ ] **Step 1: Confirm the branch and create the helpers**
+- [x] **Step 1: Confirm the branch and create the helpers**
 
 Run: `git switch docs/formal-arabic && git status -sb`
 Expected: branch `docs/formal-arabic`, clean tree.
 
 Create `/tmp/doc_dialect.py` and `/tmp/doc_snapshot.py` with the code above.
 
-- [ ] **Step 2: Record the failing dialect baseline**
+- [x] **Step 2: Record the failing dialect baseline**
 
 Run: `python3 -B /tmp/doc_dialect.py README.md`
 Expected: `README.md: 100 dialect token(s)`, exit 1.
 
-- [ ] **Step 3: Save the protected-strings baseline**
+- [x] **Step 3: Save the protected-strings baseline**
 
 ```bash
 git show HEAD:README.md > /tmp/readme.before.md
@@ -204,7 +204,7 @@ python3 -B /tmp/doc_snapshot.py /tmp/readme.before.md > /tmp/readme.before.json
 python3 -B /tmp/doc_snapshot.py /tmp/en.before.md > /tmp/en.before.json
 ```
 
-- [ ] **Step 4: Rewrite the README in فصحى, in three passes**
+- [x] **Step 4: Rewrite the README in فصحى, in three passes**
 
 Work through the file in this order, keeping every heading and list item:
 
@@ -221,7 +221,7 @@ backticked string, command, path, URL, and link target exactly as it is.
 Translate the screenshot `alt` text and the Arabic comment inside the
 bash fence; the snapshot normalises both.
 
-- [ ] **Step 5: Rewrite the Arabic cross-link in README.en.md**
+- [x] **Step 5: Rewrite the Arabic cross-link in README.en.md**
 
 Replace line 24 with formal Arabic, keeping the link target `README.md`:
 
@@ -229,13 +229,13 @@ Replace line 24 with formal Arabic, keeping the link target `README.md`:
 > 🇪🇬 **بالعربية؟** اقرأ [نسخة README بالعربية](README.md) ←
 ```
 
-- [ ] **Step 6: Run the dialect checker**
+- [x] **Step 6: Run the dialect checker**
 
 Run: `python3 -B /tmp/doc_dialect.py README.md README.en.md`
 Expected: `README.md: 0 dialect token(s)` and `README.en.md: 0 dialect
 token(s)`, exit 0.
 
-- [ ] **Step 7: Prove the protected strings are unchanged**
+- [x] **Step 7: Prove the protected strings are unchanged**
 
 ```bash
 python3 -B /tmp/doc_snapshot.py README.md > /tmp/readme.after.json
@@ -246,12 +246,12 @@ diff /tmp/en.before.json /tmp/en.after.json
 
 Expected: no output from either diff.
 
-- [ ] **Step 8: Run the tests that read the README**
+- [x] **Step 8: Run the tests that read the README**
 
 Run: `node tests/test_docs_autodetect.js && node tests/test_shortcuts.js`
 Expected: `ok 7 checks` and `ok 19 checks`.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add README.md README.en.md
@@ -273,19 +273,19 @@ git commit -m "docs: rewrite the Arabic README in formal Arabic" \
 - Consumes: the two helpers from Task 1.
 - Produces: nothing used by later tasks.
 
-- [ ] **Step 1: Record the failing dialect baseline**
+- [x] **Step 1: Record the failing dialect baseline**
 
 Run: `python3 -B /tmp/doc_dialect.py docs/START_HERE_AR.html`
 Expected: `docs/START_HERE_AR.html: 32 dialect token(s)`, exit 1.
 
-- [ ] **Step 2: Save the protected-strings baseline**
+- [x] **Step 2: Save the protected-strings baseline**
 
 ```bash
 git show HEAD:docs/START_HERE_AR.html > /tmp/start.before.html
 python3 -B /tmp/doc_snapshot.py /tmp/start.before.html > /tmp/start.before.json
 ```
 
-- [ ] **Step 3: Rewrite only the Arabic text nodes**
+- [x] **Step 3: Rewrite only the Arabic text nodes**
 
 Translate the contents of `<title>`, `<h1>`, `<p>`, `<li>`, `<td>`,
 `<th>`, `<strong>`, `<b>`, the `.badge` text, and the footer. Leave the
@@ -294,12 +294,12 @@ touch `<style>`, tags, attributes, classes, `href`/`src` values, or
 `<code>` contents. Keep the version `1.9.19`, the date, and the command
 paths exactly.
 
-- [ ] **Step 4: Run the dialect checker**
+- [x] **Step 4: Run the dialect checker**
 
 Run: `python3 -B /tmp/doc_dialect.py docs/START_HERE_AR.html`
 Expected: `0 dialect token(s)`, exit 0.
 
-- [ ] **Step 5: Prove tags, attributes and code spans are unchanged**
+- [x] **Step 5: Prove tags, attributes and code spans are unchanged**
 
 ```bash
 python3 -B /tmp/doc_snapshot.py docs/START_HERE_AR.html > /tmp/start.after.json
@@ -308,7 +308,7 @@ diff /tmp/start.before.json /tmp/start.after.json
 
 Expected: no output. The `html_tags` array must be identical.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add docs/START_HERE_AR.html
@@ -330,30 +330,30 @@ git commit -m "docs: rewrite the Windows first-run page in formal Arabic" \
 - Consumes: the two helpers from Task 1.
 - Produces: nothing used by later tasks.
 
-- [ ] **Step 1: Record the failing dialect baseline**
+- [x] **Step 1: Record the failing dialect baseline**
 
 Run: `python3 -B /tmp/doc_dialect.py docs/README_WINDOWS_AR.txt`
 Expected: `docs/README_WINDOWS_AR.txt: 10 dialect token(s)`, exit 1.
 
-- [ ] **Step 2: Save the protected-strings baseline**
+- [x] **Step 2: Save the protected-strings baseline**
 
 ```bash
 git show HEAD:docs/README_WINDOWS_AR.txt > /tmp/win.before.txt
 python3 -B /tmp/doc_snapshot.py /tmp/win.before.txt > /tmp/win.before.json
 ```
 
-- [ ] **Step 3: Rewrite the prose in فصحى**
+- [x] **Step 3: Rewrite the prose in فصحى**
 
 Translate every sentence, keeping the same numbered steps and bullets.
 Keep `1.2.0`, `1.3.0`, `3.10`, `Windows 10/11`, and every path such as
 `launchers/windows/FIRST_RUN_Brave.cmd` and `dist/extension` unchanged.
 
-- [ ] **Step 4: Run the dialect checker**
+- [x] **Step 4: Run the dialect checker**
 
 Run: `python3 -B /tmp/doc_dialect.py docs/README_WINDOWS_AR.txt`
 Expected: `0 dialect token(s)`, exit 0.
 
-- [ ] **Step 5: Prove paths and versions are unchanged**
+- [x] **Step 5: Prove paths and versions are unchanged**
 
 ```bash
 python3 -B /tmp/doc_snapshot.py docs/README_WINDOWS_AR.txt > /tmp/win.after.json
@@ -362,7 +362,7 @@ diff /tmp/win.before.json /tmp/win.after.json
 
 Expected: no output.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add docs/README_WINDOWS_AR.txt
@@ -379,7 +379,7 @@ git commit -m "docs: rewrite the Windows Arabic notes in formal Arabic" \
 **Files:**
 - Verify only; no edits expected.
 
-- [ ] **Step 1: Run the dialect checker on all three documents**
+- [x] **Step 1: Run the dialect checker on all three documents**
 
 Run:
 
@@ -389,7 +389,7 @@ python3 -B /tmp/doc_dialect.py README.md README.en.md docs/START_HERE_AR.html do
 
 Expected: every line reports `0 dialect token(s)`, exit 0.
 
-- [ ] **Step 2: Search for colloquial verb forms the checker misses**
+- [x] **Step 2: Search for colloquial verb forms the checker misses**
 
 Run:
 
@@ -401,13 +401,13 @@ grep -nE 'هيفتح|هتفتح|هيعمل|هتعمل|هتظهر|هتفضل|هت
 Expected: no output. If a match is a protected command or an English
 line, leave it; otherwise rewrite that sentence.
 
-- [ ] **Step 3: Read the three files end to end**
+- [x] **Step 3: Read the three files end to end**
 
 Read each file completely. Check for dialect words outside the checker
 list, broken sentence flow after translation, and any accidental change
 of meaning. Fix inline and re-run Steps 1–2.
 
-- [ ] **Step 4: Run the docs tests and the full suite**
+- [x] **Step 4: Run the docs tests and the full suite**
 
 ```bash
 node tests/test_docs_autodetect.js
@@ -417,7 +417,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -B -m pytest -q
 
 Expected: both Node suites pass; `618 passed`.
 
-- [ ] **Step 5: Check the diff and push the branch**
+- [x] **Step 5: Check the diff and push the branch**
 
 ```bash
 git diff --check main...HEAD
