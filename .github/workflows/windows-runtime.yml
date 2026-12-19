@@ -22,7 +22,7 @@ jobs:
       - name: Parse PowerShell launchers
         shell: powershell
         run: |
-          Get-ChildItem *.ps1 | ForEach-Object {
+          Get-ChildItem launchers\windows\*.ps1 | ForEach-Object {
             $tokens = $null
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$tokens, [ref]$errors) | Out-Null
@@ -33,4 +33,4 @@ jobs:
       - name: Test filename handling
         run: node tests/test_download_names.js
       - name: Rebuild the load-unpacked folder
-        run: uv run --locked python -B build_extension.py
+        run: uv run --locked python -B tools/build_extension.py
