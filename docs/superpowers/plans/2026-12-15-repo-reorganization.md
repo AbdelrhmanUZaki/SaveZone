@@ -1,7 +1,5 @@
 # Repository Reorganization Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
-
 **Goal:** Move the 65 loose root files into clear folders — extension sources, engine, launchers, tools, docs — without changing any behaviour, keeping 614 pytest, 26 node suites and build 1.2.0 green after every task.
 
 **Architecture:** Five sequential tasks, each a self-contained move with its references updated: (1) extension sources to `src/extension/` and the builder to `tools/` (build output becomes `dist/extension/`), (2) Python engine modules to `src/engine/`, (3) Linux/macOS/Windows launchers to `launchers/linux/` and `launchers/windows/`, (4) secondary docs and screenshots to `docs/`, (5) the e2e drivers to `tests/e2e/` plus a layout test. Tests read moved files through two small path modules (`tests/paths.js`, `tests/paths.py`) instead of guessing from `__dirname`/`__file__`.

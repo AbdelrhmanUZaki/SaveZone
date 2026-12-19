@@ -1,7 +1,5 @@
 # Remaining Issues After PR #32 — Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Close the remaining open issues after the #32 merge with small, independently shippable changes.
 
 **Architecture:** Six tracks, each its own PR: A engine hardening (#33), B format cache (#22), C extension update notice (#5), D keyboard shortcuts (#12), E playback-speed buttons (#23), F per-site auto-detect (#21). Tracks do not share files except `manifest.json` and `background.js`, so they can land in any order; A goes first.
