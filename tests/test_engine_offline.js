@@ -65,12 +65,8 @@ ok(popupSrc.includes("type: 'ENSURE_ENGINE'"), 'the start button asks the native
 ok(popupSrc.includes("getElementById('engineOfflineBar')"), 'connectivity state drives the bar');
 ok(popupSrc.includes('showEngineStartFailure'), 'a failed start explains what to run by hand');
 
-// 6. The other two surfaces that talk to the engine say the same thing.
-const advancedSrc = fs.readFileSync(path.join(root, 'advanced.js'), 'utf8');
+// 6. The in-page surface says the same thing.
 const contentSrc = fs.readFileSync(path.join(root, 'content.js'), 'utf8');
-ok(/engine_offline_action/.test(advancedSrc), 'the advanced page names the offline state');
-ok(/engine_offline_action_unix/.test(advancedSrc), 'the advanced page picks the POSIX text too');
-ok(/failed to fetch|networkerror/i.test(advancedSrc), 'the advanced page detects a dead engine');
 ok(/START_SaveZone\.cmd/.test(contentSrc), 'the in-page overlay names the script to run');
 ok(/run_engine\.sh/.test(contentSrc), 'the in-page overlay also names run_engine.sh');
 ok(!/Make sure the local engine is running/.test(contentSrc), 'the vague "make sure it is running" hint is gone');
@@ -80,6 +76,5 @@ ok(/navigator\.platform/.test(popupSrc), 'the popup reads the platform');
 ok(/engine_offline_action_unix/.test(popupSrc) && /engine_start_failed_unix/.test(popupSrc),
    'the popup has a POSIX branch for both messages');
 ok(/navigator\.platform/.test(contentSrc), 'the in-page overlay reads the platform');
-ok(/navigator\.platform/.test(advancedSrc), 'the advanced page reads the platform');
 
 console.log(`engine offline: ${pass} checks passed`);

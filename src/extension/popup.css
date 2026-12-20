@@ -1233,6 +1233,38 @@ body.expanded {
   box-shadow: 0 1px 3px rgba(0,0,0,0.15);
 }
 
+.dl-adv-filters {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 0 6px;
+}
+
+.dl-adv-search {
+  flex: 1;
+  min-width: 90px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  padding: 4px 7px;
+  font-size: 10px;
+}
+
+.dl-adv-check {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 9px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.dl-adv-check input {
+  margin: 0;
+}
+
 .dl-adv-table-wrapper {
   max-height: 300px;
   overflow: auto;

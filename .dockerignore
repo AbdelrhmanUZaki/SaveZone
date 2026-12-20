@@ -17,5 +17,12 @@ venv/
 
 engine.pid
 engine.alert
+engine.lock
 
-specs/
+# Not needed by the engine image
+tests/
+docs/
+dist/
+.zcode/
+AGENTS.md
+.gemini/

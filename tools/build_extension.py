@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCE = ROOT / "src" / "extension"
 FILES = [
     "manifest.json", "background.js", "remote_audio.js", "player_support.js", "playback_speed.js", "offscreen.html", "offscreen.js", "content.js", "download_names.js",
-    "popup.html", "popup.css", "popup.js", "i18n.js", "advanced.html", "advanced.css", "advanced.js", "session_cookies.js",
+    "popup.html", "popup.css", "popup.js", "i18n.js", "session_cookies.js",
     "update_check.js",
     "detect.js", "autodetect.js",
 ]
-FOLDERS = ["icons", "player"]
+FOLDERS = ["icons"]
 
 
 def build(destination: Path | None = None) -> Path:
@@ -33,10 +33,9 @@ def build(destination: Path | None = None) -> Path:
     expected += ["offscreen.html", "offscreen.js"]
     expected += [name for entry in manifest["content_scripts"] for name in entry["js"]]
     expected += list(manifest["icons"].values())
-    # Pages name their own scripts; a file that is loaded but not copied shows
-    # up as a silent 404 at run time, so the build checks them too.
-    for page in ("popup.html", "advanced.html"):
-        expected += re.findall(r'<script src="([^"]+)"', (dest / page).read_text(encoding="utf-8"))
+    # The popup names its own scripts; a file that is loaded but not copied
+    # shows up as a silent 404 at run time, so the build checks them too.
+    expected += re.findall(r'<script src="([^"]+)"', (dest / "popup.html").read_text(encoding="utf-8"))
     for name in expected:
         if not (dest / name).is_file():
             raise RuntimeError(f"Missing extension resource: {name}")

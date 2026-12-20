@@ -1,4 +1,4 @@
-> Numbering: the version stays 1.1.0, in this build and in the upstream branch. Changes do not bump it.
+> Numbering: these entries record the Windows packaging work and its build labels (1.1.0 and 1.9.x); they are not the extension release version. The current version is in `src/extension/manifest.json`.
 
 # A playlist batch asks for a quality every video can give 1.1.0, 13 December 2026
 
@@ -127,7 +127,7 @@ Worked through the problem list one row at a time. The version stays 1.1.0.
 - The doubled 400 in the console: fetchStreamUrl retried the engine for any "format" detail, including "No audio format found", so the same request ran twice. player_support.isRetryableFormatDetail() now limits that retry to a requested format the video does not offer.
 - yt-dlp pin: requirements-windows.txt pinned 2026.10.26 for Python 3.11+ while the current release is 2026.12.6. YouTube breaks the extractor often and that pin is what a Windows setup installs, so it is bumped (hashes taken from PyPI); windows.ps1 reinstalls when the requirements hash changes.
 - Verification: 336 pytest tests pass, 7 of them new in tests/test_stream_format_fallback.py, all 9 node suites pass, the extension rebuilds from the root files. The patched engine was also run for real: /ping reports 1.9.14-windows with yt-dlp 2026.10.21, /stream/dQw4w9WgXcQ answers 200 with format 18, and /audio returns a 206 range response with real media bytes. NOT tested: real Windows, real Brave, real YouTube from his network, and the exact video from his screenshot (the URL in it reads lIs1tf6PMc, ten characters, so the screenshot cut it off).
-> Numbering: the version stays 1.1.0, in this build and in the upstream branch. Changes do not bump it.
+> Numbering: these entries record the Windows packaging work and its build labels (1.1.0 and 1.9.x); they are not the extension release version. The current version is in `src/extension/manifest.json`.
 
 # One player per tab, play() promises, floating player and format fallback 1.9.13, 7 December 2026
 
@@ -341,7 +341,7 @@ Target: Windows 10/11 x64, Chrome or Edge, 64-bit Python 3.10 or newer. Python 3
 4. Run `START_SaveZone.cmd`. Wait for `READY`. Keep the window open, then refresh the YouTube page.
 5. Use `STOP_SaveZone.cmd` to stop. Finish downloads first.
 
-The illustrated Arabic guide is `START_HERE_AR.html`; a plain-text guide is `README_WINDOWS_AR.txt`.
+The install guide is the project README (`README.md`).
 
 Optional: `ENABLE_StartAtLogin.cmd` creates a current-user Startup shortcut for the next sign-in. It starts minimized, not as a Windows system service. `DISABLE_StartAtLogin.cmd` removes it. No startup item is installed merely by extracting the archive or running setup.
 
