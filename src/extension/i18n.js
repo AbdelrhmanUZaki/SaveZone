@@ -156,8 +156,6 @@
     autodetect_site: 'Detect downloads on this site',
     autodetect_denied: 'SaveZone did not get permission to read this site, so auto-detect stays off.',
     // footer / dialog / setup
-    enhanced_by: 'Enhanced by',
-    based_on: 'Based on SaveZone by',
     // 1.9.6: full Arabic coverage of remaining dynamic strings
     col_id: 'ID',
     col_quality: 'Quality',
@@ -422,8 +420,6 @@
     // كشف التحميلات لكل موقع (#21)
     autodetect_site: 'اكتشاف التنزيلات في هذا الموقع',
     autodetect_denied: 'لم يحصل SaveZone على إذن لقراءة هذا الموقع، لذا سيبقى الكشف التلقائي متوقفًا.',
-    enhanced_by: 'تطوير',
-    based_on: 'مبني على SaveZone بواسطة',
     // 1.9.6
     col_id: 'ID',
     col_quality: 'الجودة',

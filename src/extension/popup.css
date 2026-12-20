@@ -1916,11 +1916,6 @@ body.expanded {
   color: var(--text-muted);
 }
 
-.footer-credits a {
-  color: var(--text-secondary);
-  font-weight: 500;
-  text-decoration: none;
-}
 .footer-credits #engineVersionLabel {
   /* The update note is a button inside this line. With the tiny inherited line
      box it used to land on top of the version when it wrapped, so give the line
@@ -1928,11 +1923,6 @@ body.expanded {
   line-height: 1.7;
 }
 
-
-.footer-credits a:hover {
-  color: var(--accent-primary);
-  text-decoration: underline;
-}
 
 /* ===== Scrollbar ===== */
 ::-webkit-scrollbar { width: 4px; }
