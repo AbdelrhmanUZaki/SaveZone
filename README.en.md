@@ -18,7 +18,7 @@
   <img src="docs/screenshots/download-formats.png" alt="The format table in the download panel" width="800">
 </p>
 
-> **Windows edition (latest release):** Start with [the Arabic first-run guide](docs/START_HERE_AR.html); release history is in [WINDOWS_CHANGES.md](docs/WINDOWS_CHANGES.md). Run `launchers/windows/SETUP_Windows.cmd`, run `python -B tools/build_extension.py` once (Windows: `launchers/windows/SETUP_Windows.cmd` does it), then load the generated `dist/extension` folder into Chrome/Edge/Brave, then run `launchers/windows/START_SaveZone.cmd`. Windows does not require uv. Do not copy a virtual environment between computers or operating systems.
+> **Windows edition (latest release):** Release history is in [WINDOWS_CHANGES.md](docs/WINDOWS_CHANGES.md). Run `launchers/windows/SETUP_Windows.cmd`, run `python -B tools/build_extension.py` once (Windows: `launchers/windows/SETUP_Windows.cmd` does it), then load the generated `dist/extension` folder into Chrome/Edge/Brave, then run `launchers/windows/START_SaveZone.cmd`. Windows does not require uv. Do not copy a virtual environment between computers or operating systems.
 
 
 > 🇪🇬 **بالعربية؟** اقرأ [نسخة README بالعربية](README.md) ←

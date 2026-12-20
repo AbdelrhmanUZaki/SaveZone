@@ -341,7 +341,7 @@ Target: Windows 10/11 x64, Chrome or Edge, 64-bit Python 3.10 or newer. Python 3
 4. Run `START_SaveZone.cmd`. Wait for `READY`. Keep the window open, then refresh the YouTube page.
 5. Use `STOP_SaveZone.cmd` to stop. Finish downloads first.
 
-The illustrated Arabic guide is `START_HERE_AR.html`; a plain-text guide is `README_WINDOWS_AR.txt`.
+The install guide is the project README (`README.md`).
 
 Optional: `ENABLE_StartAtLogin.cmd` creates a current-user Startup shortcut for the next sign-in. It starts minimized, not as a Windows system service. `DISABLE_StartAtLogin.cmd` removes it. No startup item is installed merely by extracting the archive or running setup.
 

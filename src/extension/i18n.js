@@ -279,7 +279,7 @@
     err_engine_outdated_2: '. Stop it (launchers/windows/STOP_SaveZone.cmd), then start it again from the new SaveZone folder and retry.',
     running: 'running',
     setup_run_html: 'Run <b>launchers/windows/SETUP_Windows.cmd</b> once, then <b>launchers/windows/START_SaveZone.cmd</b>.',
-    setup_stop_html: 'Stop it with <b>launchers/windows/STOP_SaveZone.cmd</b>. For help, open <b>docs/START_HERE_AR.html</b>.',
+    setup_stop_html: 'Stop it with <b>launchers/windows/STOP_SaveZone.cmd</b>. For help, see <b>README.md</b> in the project folder.',
     setup_optional_html: 'Optional: <b>launchers/windows/ENABLE_StartAtLogin.cmd</b> starts it minimized at sign-in.',
   };
   const AR = {
@@ -547,7 +547,7 @@
     err_engine_outdated_2: '. أوقفه (launchers/windows/STOP_SaveZone.cmd)، ثم شغّله مجددًا من مجلد SaveZone الجديد وأعد المحاولة.',
     running: 'الحالية',
     setup_run_html: 'شغّل <b>launchers/windows/SETUP_Windows.cmd</b> مرة واحدة، ثم <b>launchers/windows/START_SaveZone.cmd</b>.',
-    setup_stop_html: 'أوقفه بواسطة <b>launchers/windows/STOP_SaveZone.cmd</b>. للمساعدة، افتح <b>docs/START_HERE_AR.html</b>.',
+    setup_stop_html: 'أوقفه بواسطة <b>launchers/windows/STOP_SaveZone.cmd</b>. للمساعدة، راجع <b>README.md</b> في مجلد المشروع.',
     setup_optional_html: 'اختياري: <b>launchers/windows/ENABLE_StartAtLogin.cmd</b> لتشغيله مصغرًا عند تسجيل الدخول.',
   };
   function tr(lang, key) {

@@ -18,7 +18,7 @@
   <img src="docs/screenshots/download-formats.png" alt="جدول الصيغ في مدير التنزيلات" width="800">
 </p>
 
-> **نسخة ويندوز (أحدث إصدار):** افتح [START_HERE_AR.html](docs/START_HERE_AR.html) أولًا، وتاريخ كل إصدار في [WINDOWS_CHANGES.md](docs/WINDOWS_CHANGES.md). شغّل `launchers/windows/SETUP_Windows.cmd` مرة واحدة، ثم شغّل `python -B tools/build_extension.py` مرة واحدة لإنشاء مجلد `dist/extension`، وحمّله في المتصفح، ثم شغّل `launchers/windows/START_SaveZone.cmd`. `uv` غير مطلوب على ويندوز. لا تنسخ `.venv` من جهاز أو نظام آخر.
+> **نسخة ويندوز (أحدث إصدار):** تاريخ كل إصدار في [WINDOWS_CHANGES.md](docs/WINDOWS_CHANGES.md). شغّل `launchers/windows/SETUP_Windows.cmd` مرة واحدة، ثم شغّل `python -B tools/build_extension.py` مرة واحدة لإنشاء مجلد `dist/extension`، وحمّله في المتصفح، ثم شغّل `launchers/windows/START_SaveZone.cmd`. `uv` غير مطلوب على ويندوز. لا تنسخ `.venv` من جهاز أو نظام آخر.
 
 
 > 🇬🇧 **English?** Read the [English README](README.en.md) →

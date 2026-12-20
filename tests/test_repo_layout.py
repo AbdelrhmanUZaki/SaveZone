@@ -21,7 +21,7 @@ def test_root_keeps_only_project_metadata():
 def test_source_folders_exist():
     for path in [EXTENSION / "manifest.json", ENGINE / "server.py",
                  LINUX / "run_engine.sh", WINDOWS / "windows.ps1",
-                 ROOT / "tools" / "build_extension.py", DOCS / "START_HERE_AR.html"]:
+                 ROOT / "tools" / "build_extension.py", DOCS / "WINDOWS_CHANGES.md"]:
         assert path.is_file(), path
 
 
