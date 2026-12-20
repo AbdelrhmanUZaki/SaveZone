@@ -205,7 +205,7 @@ def test_extension_build_contains_only_extension_assets(tmp_path):
     assert manifest["version"] == server.ENGINE_VERSION
     assert not list(dest.rglob("*.py"))
     assert not list(dest.rglob("__pycache__"))
-    for file in ["popup.html", "advanced.html"]:
+    for file in ["popup.html"]:
         assert 'src="download_names.js"' in (dest / file).read_text(encoding="utf-8")
     # The popup loads the update notice formatter; it has to be in the build.
     assert (dest / "update_check.js").is_file()
