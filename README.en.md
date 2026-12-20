@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icons/icon128.svg" width="128" height="128" alt="SaveZone Logo">
+  <img src="src/extension/icons/icon128.svg" width="128" height="128" alt="SaveZone Logo">
 </p>
 
 # SaveZone
@@ -201,7 +201,7 @@ Files you downloaded stay where they are until you delete them.
 
 ## Development
 
-- Run tests: `uv run pytest` for the Python suite, plus the 9 JavaScript suites in `tests/` (each run directly with `node`, e.g. `node tests/test_download_names.js`)
+- Run tests: `uv run pytest` for the Python suite, plus the JavaScript suites in `tests/` (each run directly with `node`, e.g. `node tests/test_download_names.js`)
 
 ---
 

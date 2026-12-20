@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icons/icon128.svg" width="128" height="128" alt="شعار SaveZone">
+  <img src="src/extension/icons/icon128.svg" width="128" height="128" alt="شعار SaveZone">
 </p>
 
 # SaveZone 🎧
@@ -201,7 +201,7 @@
 
 ## للتطوير
 
-- تشغيل الاختبارات: `uv run pytest` لاختبارات البايثون، واختبارات الجافاسكريبت في `tests/` (9 ملفات)، كل ملف يُشغَّل منفردًا بـ `node` (مثال: `node tests/test_download_names.js`)
+- تشغيل الاختبارات: `uv run pytest` لاختبارات البايثون، واختبارات الجافاسكريبت في `tests/`، كل ملف يُشغَّل منفردًا بـ `node` (مثال: `node tests/test_download_names.js`)
 
 ---
 
