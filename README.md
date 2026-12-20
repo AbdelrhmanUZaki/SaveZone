@@ -22,6 +22,8 @@
 
 ## البدء السريع (Linux وmacOS)
 
+نفّذ هذه الأوامر من جذر المشروع (المجلد الذي يحتوي على `README.md`):
+
 1. ثبّت الاعتماديات مرة واحدة: `uv sync`
 2. شغّل المحرك: `./launchers/linux/run_engine.sh`
 3. ابنِ الإضافة: `python -B tools/build_extension.py`

@@ -22,6 +22,8 @@
 
 ## Quick start (Linux and macOS)
 
+Run these commands from the repository root (the folder that contains `README.md`):
+
 1. Install the dependencies once: `uv sync`
 2. Start the engine: `./launchers/linux/run_engine.sh`
 3. Build the extension: `python -B tools/build_extension.py`
