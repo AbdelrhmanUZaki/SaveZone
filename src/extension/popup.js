@@ -3846,6 +3846,17 @@ ${isComplete && d.path ? `
     const tableHead = document.getElementById('dlAdvTableHead');
     const tableBody = document.getElementById('dlAdvTableBody');
 
+    const filterText = (document.getElementById('dlAdvSearch')?.value || '').trim().toLowerCase();
+    const onlyWithSize = !!document.getElementById('dlAdvHasSize')?.checked;
+    const onlyWithAudio = !!document.getElementById('dlAdvHasAudio')?.checked;
+    const visible = formats.filter((f) => {
+      if (onlyWithSize && !f.filesize) return false;
+      if (onlyWithAudio && isVideo && !f.acodec) return false;
+      if (!filterText) return true;
+      return [f.format_id, f.quality_label, f.ext, f.vcodec, f.acodec]
+        .join(' ').toLowerCase().includes(filterText);
+    });
+
     const sortPriority = { 'av01': 4, 'vp9': 3, 'avc': 2 };
     const parseResolution = (q) => {
       if (!q) return 0;
@@ -3853,7 +3864,7 @@ ${isComplete && d.path ? `
       return match ? parseInt(match[1]) : 0;
     };
 
-    const sorted = [...formats].sort((a, b) => {
+    const sorted = [...visible].sort((a, b) => {
       let aVal, bVal;
       switch (advSortColumn) {
         case 'id':
@@ -4108,6 +4119,17 @@ ${isComplete && d.path ? `
       renderAdvancedTable(window._dlFullData);
     });
   }
+
+  // Advanced format filters (search, has size, has audio).
+  const advSearchInput = document.getElementById('dlAdvSearch');
+  const advHasSize = document.getElementById('dlAdvHasSize');
+  const advHasAudio = document.getElementById('dlAdvHasAudio');
+  const rerenderAdvanced = () => {
+    if (window._dlFullData) renderAdvancedTable(window._dlFullData);
+  };
+  advSearchInput?.addEventListener('input', rerenderAdvanced);
+  advHasSize?.addEventListener('change', rerenderAdvanced);
+  advHasAudio?.addEventListener('change', rerenderAdvanced);
 
   // Auto-open download panel if triggered from miniplayer
   chrome.storage.local.get('openDownloadPanel', (result) => {
