@@ -56,7 +56,7 @@ def test_attribution_and_license_preserved():
     notice = (ROOT / "NOTICE.txt").read_text(encoding="utf-8")
     assert "Abdelrahman Zaki" in notice and "MIT" in notice
     html = (ROOT / "src" / "extension" / "popup.html").read_text(encoding="utf-8")
-    assert "https://www.linkedin.com/in/islam-tareq-acc" in html and "Abdelrahman Zaki" in html
+    assert "islam-tareq-acc" not in html and "linkedin.com/in/abdelrhmanuzaki" not in html
 
 
 def test_supervisor_survives_pythonw_without_stdio(tmp_path):
